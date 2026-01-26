@@ -11,6 +11,7 @@
 #include <tas/ring.h>
 #include <tas/config.h>
 #include <tas/log.h>
+#include <zephyr/kernel.h>
 #include <string.h>
 
 /* ==========================================================================
@@ -33,15 +34,15 @@ static void op_free(struct tas_base_op *op)
 
     /* Free state */
     if (op->state) {
-        tas_free(op->state);
+        k_free(op->state);
     }
 
     /* Free ring buffer if dynamically allocated */
     if (op->ring.buffer) {
-        tas_free(op->ring.buffer);
+        k_free(op->ring.buffer);
     }
 
-    tas_free(op);
+    k_free(op);
 }
 
 /**
@@ -217,7 +218,7 @@ int tas_pipeline_alloc(struct tas_pipeline *pipeline)
     /* Allocate ring buffers for each operation */
     for (op = pipeline->first_op; op; op = op->next) {
         if (op->ring.buffer == NULL) {
-            op->ring.buffer = (uint8_t *)tas_malloc(ring_size);
+            op->ring.buffer = (uint8_t *)k_malloc(ring_size);
             if (!op->ring.buffer) {
                 TAS_LOG_ERROR("Failed to allocate ring buffer\n");
                 return -1;
@@ -275,7 +276,7 @@ int tas_pipeline_process(struct tas_pipeline *pipeline)
 
         /* Allocate output buffer */
         output_size = op->data_size;
-        output = (uint8_t *)tas_malloc(output_size);
+        output = (uint8_t *)k_malloc(output_size);
         if (!output) {
             TAS_LOG_ERROR("Failed to allocate output buffer\n");
             return -1;
@@ -285,7 +286,7 @@ int tas_pipeline_process(struct tas_pipeline *pipeline)
         ret = op->process(op, input, input_size, output, &output_size);
         if (ret < 0) {
             TAS_LOG_ERROR("Operation failed: type=%d\n", op->type);
-            tas_free(output);
+            k_free(output);
             return ret;
         }
 
@@ -293,13 +294,13 @@ int tas_pipeline_process(struct tas_pipeline *pipeline)
         if (op->next) {
             /* Write to next operation's ring buffer */
             tas_ring_write(&op->next->ring, output, output_size);
-            tas_free(output);
+            k_free(output);
 
             input = tas_ring_read_ptr(&op->next->ring);
             input_size = output_size;
         } else {
             /* Last operation: output is final result */
-            tas_free(output);
+            k_free(output);
         }
     }
 
@@ -332,7 +333,7 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
     }
 
     /* Start performance measurement */
-    start_time = tas_get_time_ms();
+    start_time = k_uptime_get();
 
     current_input = input;
     current_input_size = input_size;
@@ -348,7 +349,7 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
 
         /* Allocate output buffer for this operation */
         current_output_size = op->data_size ? op->data_size : current_input_size * 2;
-        current_output = (uint8_t *)tas_malloc(current_output_size);
+        current_output = (uint8_t *)k_malloc(current_output_size);
         if (!current_output) {
             TAS_LOG_ERROR("Failed to allocate output buffer\n");
             return -1;
@@ -359,7 +360,7 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
                           current_output, &current_output_size);
         if (ret < 0) {
             TAS_LOG_ERROR("Operation failed: type=%d\n", op->type);
-            tas_free(current_output);
+            k_free(current_output);
             return ret;
         }
 
@@ -367,7 +368,7 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
         if (op->next) {
             /* Free previous input buffer (if not the original input) */
             if (current_input != input) {
-                tas_free((void *)current_input);
+                k_free((void *)current_input);
             }
 
             /* Output becomes next input */
@@ -378,17 +379,17 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
             if (current_output_size > *output_size) {
                 TAS_LOG_ERROR("Output buffer too small: need %zu, have %zu\n",
                               current_output_size, *output_size);
-                tas_free(current_output);
+                k_free(current_output);
                 return -1;
             }
             memcpy(output, current_output, current_output_size);
             *output_size = current_output_size;
-            tas_free(current_output);
+            k_free(current_output);
         }
     }
 
     /* End performance measurement */
-    end_time = tas_get_time_ms();
+    end_time = k_uptime_get();
     elapsed_us = (end_time - start_time) * 1000;  /* Convert ms to us */
 
     /* Update performance statistics */
@@ -427,10 +428,10 @@ const uint8_t *tas_pipeline_process_stream(struct tas_pipeline *pipeline,
     /* Allocate static buffer if needed */
     if (!static_buffer || static_buffer_size < input_size * 2) {
         if (static_buffer) {
-            tas_free(static_buffer);
+            k_free(static_buffer);
         }
         static_buffer_size = input_size * 2;
-        static_buffer = (uint8_t *)tas_malloc(static_buffer_size);
+        static_buffer = (uint8_t *)k_malloc(static_buffer_size);
         if (!static_buffer) {
             return NULL;
         }

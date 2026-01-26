@@ -471,7 +471,7 @@ ZTEST(op_ogg_mux_tests, test_ogg_mux_cleanup)
     /* Free should clean up Ogg muxer state */
     tas_pipeline_free(&test_pipeline);
 
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }
 
 ZTEST(op_ogg_mux_tests, test_ogg_mux_small_memory_footprint)

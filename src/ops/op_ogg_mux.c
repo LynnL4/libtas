@@ -9,6 +9,7 @@
 #include <tas/pipeline.h>
 #include <tas/config.h>
 #include <tas/log.h>
+#include <zephyr/kernel.h>
 #include <string.h>
 #include <zephyr/sys/timeutil.h>
 
@@ -378,7 +379,7 @@ static void ogg_mux_cleanup(struct tas_base_op *op)
     state = (struct ogg_mux_state *)op->state;
 
     TAS_LOG_MEM("Ogg mux: freed state (%zu bytes)\n", sizeof(*state));
-    tas_free(op->state);
+    k_free(op->state);
     op->state = NULL;
 }
 
@@ -398,15 +399,15 @@ int tas_add_ogg_mux(struct tas_pipeline *pipeline)
     serial = (int)(k_uptime_get() & 0xFFFF);
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct ogg_mux_state *)tas_calloc(1, sizeof(struct ogg_mux_state));
+    state = (struct ogg_mux_state *)k_calloc(1, sizeof(struct ogg_mux_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 

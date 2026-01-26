@@ -377,7 +377,7 @@ ZTEST(op_sink_tests, test_sink_cleanup)
     tas_pipeline_free(&test_pipeline);
 
     /* Verify state was freed */
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }
 
 ZTEST(op_sink_tests, test_sink_cleanup_after_processing)
@@ -416,5 +416,5 @@ ZTEST(op_sink_tests, test_sink_cleanup_after_processing)
 
     /* Cleanup should not crash */
     tas_pipeline_free(&test_pipeline);
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }

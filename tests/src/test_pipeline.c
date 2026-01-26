@@ -303,8 +303,8 @@ ZTEST(pipeline_tests, test_reset_clears_operations)
     tas_pipeline_reset(&test_pipeline);
 
     /* Operations should be cleared */
-    zassert_null(test_pipeline.first_op, "First op should be NULL after reset");
-    zassert_null(test_pipeline.last_op, "Last op should be NULL after reset");
+    zassert_is_null(test_pipeline.first_op, "First op should be NULL after reset");
+    zassert_is_null(test_pipeline.last_op, "Last op should be NULL after reset");
 }
 
 ZTEST(pipeline_tests, test_reset_allows_reinit)
@@ -335,8 +335,8 @@ ZTEST(pipeline_tests, test_free_pipeline)
     tas_pipeline_free(&test_pipeline);
 
     /* Operations should be cleared */
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
-    zassert_null(test_pipeline.last_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.last_op, "Operations should be NULL after free");
 }
 
 ZTEST(pipeline_tests, test_free_empty_pipeline)

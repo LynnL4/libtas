@@ -419,7 +419,7 @@ ZTEST(op_opus_enc_tests, test_opus_enc_cleanup)
     /* Free should clean up Opus encoder state */
     tas_pipeline_free(&test_pipeline);
 
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }
 
 ZTEST(op_opus_enc_tests, test_opus_enc_memory_estimate)

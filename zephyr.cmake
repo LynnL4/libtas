@@ -8,7 +8,6 @@ zephyr_library_named(tas)
 zephyr_library_sources(
     src/formats.c
     src/pipeline.c
-    src/port/zephyr.c
 )
 
 # Operations - always included

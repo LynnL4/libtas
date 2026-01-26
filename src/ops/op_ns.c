@@ -118,7 +118,7 @@ static void ns_cleanup(struct tas_base_op *op)
 #endif
 
     TAS_LOG_MEM("NS: freed state (%zu bytes)\n", sizeof(*state));
-    tas_free(op->state);
+    k_free(op->state);
     op->state = NULL;
 }
 
@@ -142,15 +142,15 @@ int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise)
     frame_size = (pipeline->fmt.sample_rate * pipeline->fmt.frame_ms / 1000);
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct ns_state *)tas_calloc(1, sizeof(struct ns_state));
+    state = (struct ns_state *)k_calloc(1, sizeof(struct ns_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 
@@ -166,8 +166,8 @@ int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise)
     state->st_left = speex_preprocess_state_init(frame_size, state->sample_rate);
     if (!state->st_left) {
         TAS_LOG_ERROR("Failed to initialize SpeexDSP NS\n");
-        tas_free(state);
-        tas_free(op);
+        k_free(state);
+        k_free(op);
         return -1;
     }
     state->st_right = NULL;  /* Not needed - downmix stereo to mono */

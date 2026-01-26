@@ -21,7 +21,7 @@
 
 /* Opus includes */
 #if TAS_CONFIG_ENABLE_OPUS
-#include <opus/opus.h>
+#include <opus.h>
 #else
 /* Define constants when Opus is not available */
 #define OPUS_APPLICATION_VOIP  2048
@@ -113,7 +113,7 @@ static void opus_enc_cleanup(struct tas_base_op *op)
 #endif
 
     TAS_LOG_MEM("Opus enc: freed state (%zu bytes)\n", sizeof(*state));
-    tas_free(op->state);
+    k_free(op->state);
     op->state = NULL;
 }
 
@@ -135,15 +135,15 @@ int tas_add_opus_enc(struct tas_pipeline *pipeline, int bitrate)
     frame_size = (pipeline->fmt.sample_rate * pipeline->fmt.frame_ms / 1000);
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct opus_enc_state *)tas_calloc(1, sizeof(struct opus_enc_state));
+    state = (struct opus_enc_state *)k_calloc(1, sizeof(struct opus_enc_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 
@@ -163,8 +163,8 @@ int tas_add_opus_enc(struct tas_pipeline *pipeline, int bitrate)
     if (!state->enc) {
         TAS_LOG_ERROR("Failed to create Opus encoder: %s\n",
                       opus_strerror(error));
-        tas_free(state);
-        tas_free(op);
+        k_free(state);
+        k_free(op);
         return -1;
     }
 

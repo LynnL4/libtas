@@ -382,7 +382,7 @@ ZTEST(op_ns_tests, test_ns_cleanup)
     /* Free should clean up SpeexDSP state */
     tas_pipeline_free(&test_pipeline);
 
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }
 
 ZTEST(op_ns_tests, test_ns_multiple_cleanup)
@@ -398,5 +398,5 @@ ZTEST(op_ns_tests, test_ns_multiple_cleanup)
 
     /* Cleanup should free all states */
     tas_pipeline_free(&test_pipeline);
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
 }

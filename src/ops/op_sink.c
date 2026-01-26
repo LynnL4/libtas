@@ -7,11 +7,180 @@
 
 #include <tas/operation.h>
 #include <tas/pipeline.h>
-#include <tas/port.h>
 #include <tas/config.h>
 #include <tas/formats.h>
 #include <tas/log.h>
+#include <zephyr/kernel.h>
+#include <zephyr/fs/fs.h>
 #include <string.h>
+#include <sys/types.h>
+
+/* File mode enum (local to this file) */
+enum tas_file_mode {
+    TAS_FILE_READ = 1,
+    TAS_FILE_WRITE = 2,
+    TAS_FILE_APPEND = 3,
+};
+
+/* File wrapper structure for chunking support */
+struct tas_file {
+    struct fs_file_t zfp;          /* Zephyr file handle */
+    enum tas_file_mode mode;        /* Open mode */
+    size_t chunk_size;              /* Buffer size for chunked writes */
+    uint8_t *buffer;                /* Write buffer */
+    size_t buffer_pos;              /* Current position in buffer */
+};
+
+/* Static file operations */
+static struct fs_file_t *get_zephyr_fp(struct tas_file *file)
+{
+    return &file->zfp;
+}
+
+static struct tas_file *tas_file_open(const char *path, enum tas_file_mode mode,
+                                      size_t chunk_size)
+{
+    struct tas_file *file;
+    int flags;
+    int ret;
+
+    file = (struct tas_file *)k_malloc(sizeof(struct tas_file));
+    if (!file) {
+        return NULL;
+    }
+
+    memset(file, 0, sizeof(struct tas_file));
+    file->mode = mode;
+    file->chunk_size = chunk_size;
+
+    /* Determine fs_open flags */
+    switch (mode) {
+    case TAS_FILE_READ:
+        flags = FS_O_READ;
+        break;
+    case TAS_FILE_WRITE:
+        flags = FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC;
+        break;
+    case TAS_FILE_APPEND:
+        flags = FS_O_CREATE | FS_O_WRITE | FS_O_APPEND;
+        break;
+    default:
+        k_free(file);
+        return NULL;
+    }
+
+    ret = fs_open(get_zephyr_fp(file), path, flags);
+    if (ret < 0) {
+        k_free(file);
+        return NULL;
+    }
+
+    /* Allocate buffer if chunking is enabled */
+    if (chunk_size > 0 && mode != TAS_FILE_READ) {
+        file->buffer = (uint8_t *)k_malloc(chunk_size);
+        if (!file->buffer) {
+            fs_close(get_zephyr_fp(file));
+            k_free(file);
+            return NULL;
+        }
+        file->buffer_pos = 0;
+    }
+
+    return file;
+}
+
+static ssize_t tas_file_write(struct tas_file *file, const void *data, size_t size)
+{
+    ssize_t total_written = 0;
+    const uint8_t *ptr = (const uint8_t *)data;
+
+    if (!file || !data) {
+        return -1;
+    }
+
+    if (file->chunk_size > 0 && file->mode != TAS_FILE_READ) {
+        /* Chunked writing: buffer until chunk_size, then write */
+        while (size > 0) {
+            size_t space = file->chunk_size - file->buffer_pos;
+            size_t to_copy = (size < space) ? size : space;
+
+            memcpy(file->buffer + file->buffer_pos, ptr, to_copy);
+            file->buffer_pos += to_copy;
+            ptr += to_copy;
+            size -= to_copy;
+            total_written += to_copy;
+
+            /* Flush if buffer is full */
+            if (file->buffer_pos >= file->chunk_size) {
+                ssize_t written = fs_write(get_zephyr_fp(file),
+                                           file->buffer,
+                                           file->buffer_pos);
+                if (written < 0) {
+                    return written;
+                }
+                file->buffer_pos = 0;
+            }
+        }
+    } else {
+        /* Direct write */
+        total_written = fs_write(get_zephyr_fp(file), data, size);
+    }
+
+    return total_written;
+}
+
+static int tas_file_flush(struct tas_file *file)
+{
+    int ret = 0;
+
+    if (!file) {
+        return -1;
+    }
+
+    /* Flush buffer if needed */
+    if (file->buffer_pos > 0) {
+        ssize_t written = fs_write(get_zephyr_fp(file),
+                                   file->buffer,
+                                   file->buffer_pos);
+        if (written < 0) {
+            ret = (int)written;
+        } else {
+            file->buffer_pos = 0;
+        }
+    }
+
+    return ret;
+}
+
+static int tas_file_close(struct tas_file *file)
+{
+    int ret = 0;
+
+    if (!file) {
+        return 0;
+    }
+
+    /* Flush any buffered data */
+    tas_file_flush(file);
+
+    /* Close file */
+    if (fs_close(get_zephyr_fp(file)) < 0) {
+        ret = -1;
+    }
+
+    /* Free buffer */
+    if (file->buffer) {
+        k_free(file->buffer);
+    }
+
+    /* Free file structure */
+    k_free(file);
+
+    return ret;
+}
+
+/* Use tas_file_t as alias for our file struct */
+typedef struct tas_file tas_file_t;
 
 /* WAV header structure */
 struct wav_header {
@@ -76,7 +245,7 @@ static int write_wav_header(struct sink_state *state)
     state->header.file_size = 0;
 
     /* Write header to file */
-    if (tas_port_file_write(state->file, &state->header,
+    if (tas_file_write(state->file, &state->header,
                             sizeof(struct wav_header)) != sizeof(struct wav_header)) {
         return -1;
     }
@@ -132,7 +301,7 @@ static int sink_process(struct tas_base_op *op,
     }
 
     /* Write data to file (with chunking support) */
-    written = tas_port_file_write(state->file, input, input_size);
+    written = tas_file_write(state->file, input, input_size);
     if (written < 0) {
         TAS_LOG_ERROR("Failed to write to file\n");
         return -1;
@@ -162,12 +331,12 @@ static void sink_cleanup(struct tas_base_op *op)
 
     /* Close file */
     if (state->file) {
-        tas_port_file_close(state->file);
+        tas_file_close(state->file);
         state->file = NULL;
     }
 
     TAS_LOG_MEM("Sink: freed state (%zu bytes)\n", sizeof(*state));
-    tas_free(op->state);
+    k_free(op->state);
     op->state = NULL;
 }
 
@@ -183,15 +352,15 @@ int tas_add_sink(struct tas_pipeline *pipeline)
     }
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct sink_state *)tas_calloc(1, sizeof(struct sink_state));
+    state = (struct sink_state *)k_calloc(1, sizeof(struct sink_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 
@@ -239,27 +408,26 @@ int tas_add_stream_sink(struct tas_pipeline *pipeline,
     }
 
     /* Open output file */
-    file = tas_port_file_open(path ? path : "output.wav",
+    file = tas_file_open(path ? path : "output.wav",
                               TAS_FILE_WRITE,
-                              config->write_chunk_size,
-                              config->user_data);
+                              config->write_chunk_size);
     if (!file) {
         TAS_LOG_ERROR("Failed to open output file: %s\n", path ? path : "output.wav");
         return -1;
     }
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
-        tas_port_file_close(file);
+        tas_file_close(file);
         return -1;
     }
 
     /* Create state */
-    state = (struct sink_state *)tas_calloc(1, sizeof(struct sink_state));
+    state = (struct sink_state *)k_calloc(1, sizeof(struct sink_state));
     if (!state) {
-        tas_free(op);
-        tas_port_file_close(file);
+        k_free(op);
+        tas_file_close(file);
         return -1;
     }
 

@@ -7,10 +7,10 @@
 
 #include <tas/operation.h>
 #include <tas/pipeline.h>
-#include <tas/port.h>
 #include <tas/config.h>
 #include <tas/formats.h>
 #include <tas/log.h>
+#include <zephyr/kernel.h>
 #include <string.h>
 
 /* WAV header structure (simplified) */
@@ -32,8 +32,7 @@ struct wav_header {
 
 /* Source operation state */
 struct source_state {
-    /* File-based source */
-    tas_file_t *file;           /* Input file handle */
+    /* File-based source (not implemented - file field removed) */
     const uint8_t *data;        /* Input data pointer (for memory-based) */
     size_t size;                /* Total size (for memory-based) */
     size_t offset;              /* Current offset */
@@ -112,14 +111,10 @@ static void source_cleanup(struct tas_base_op *op)
     if (op && op->state) {
         struct source_state *state = (struct source_state *)op->state;
 
-        /* Close file if open */
-        if (state->file) {
-            tas_port_file_close(state->file);
-            state->file = NULL;
-        }
+        /* File-based source not implemented */
 
         TAS_LOG_MEM("Source: freed state (%zu bytes)\n", sizeof(*state));
-        tas_free(op->state);
+        k_free(op->state);
         op->state = NULL;
     }
 }
@@ -146,23 +141,23 @@ int tas_add_source(struct tas_pipeline *pipeline)
     size = 1024 * 1024;  /* Default to 1MB for legacy */
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct source_state *)tas_calloc(1, sizeof(struct source_state));
+    state = (struct source_state *)k_calloc(1, sizeof(struct source_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 
     /* Parse WAV header */
     if (size < sizeof(struct wav_header)) {
         TAS_LOG_ERROR("Input too small for WAV header\n");
-        tas_free(state);
-        tas_free(op);
+        k_free(state);
+        k_free(op);
         return -1;
     }
 
@@ -172,16 +167,16 @@ int tas_add_source(struct tas_pipeline *pipeline)
     if (memcmp(hdr->riff, "RIFF", 4) != 0 ||
         memcmp(hdr->wave, "WAVE", 4) != 0) {
         TAS_LOG_ERROR("Invalid WAV file (missing RIFF/WAVE)\n");
-        tas_free(state);
-        tas_free(op);
+        k_free(state);
+        k_free(op);
         return -1;
     }
 
     /* Check format */
     if (hdr->audio_format != 1) {
         TAS_LOG_ERROR("Only PCM format supported (got %u)\n", hdr->audio_format);
-        tas_free(state);
-        tas_free(op);
+        k_free(state);
+        k_free(op);
         return -1;
     }
 
@@ -191,7 +186,7 @@ int tas_add_source(struct tas_pipeline *pipeline)
     state->data_start = sizeof(struct wav_header);
     state->offset = state->data_start;
     state->is_streaming = 0;
-    state->file = NULL;
+    /* state->file removed - file-based source not implemented */
 
     state->fmt.fourcc = TAS_FMT_PCM16;
     state->fmt.sample_rate = hdr->sample_rate;
@@ -248,15 +243,15 @@ int tas_add_stream_source(struct tas_pipeline *pipeline,
                  config->channels * 2;  /* 16-bit PCM */
 
     /* Create operation */
-    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct source_state *)tas_calloc(1, sizeof(struct source_state));
+    state = (struct source_state *)k_calloc(1, sizeof(struct source_state));
     if (!state) {
-        tas_free(op);
+        k_free(op);
         return -1;
     }
 
@@ -264,7 +259,7 @@ int tas_add_stream_source(struct tas_pipeline *pipeline,
     state->is_streaming = 1;
     state->user_data = config->user_data;
     state->frame_size = frame_size;
-    state->file = NULL;
+    /* state->file removed - file-based source not implemented */
     state->data = NULL;
 
     state->fmt.fourcc = TAS_FMT_PCM16;

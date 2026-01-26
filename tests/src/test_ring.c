@@ -343,7 +343,7 @@ ZTEST(ring_tests, test_read_advance_wrap)
     for (int i = 0; i < 4; i++) {
         written = tas_ring_write(&test_ring, test_data, 64);
         if (i > 0) {
-            tas_ring_read(NULL, 0);  /* Dummy read */
+            tas_ring_read(NULL, NULL, 0);  /* Dummy read */
         }
     }
 

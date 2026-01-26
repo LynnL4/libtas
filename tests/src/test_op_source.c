@@ -353,6 +353,6 @@ ZTEST(op_source_tests, test_source_cleanup)
     tas_pipeline_free(&test_pipeline);
 
     /* Verify state was freed (operation should be null) */
-    zassert_null(test_pipeline.first_op, "Operations should be NULL after free");
+    zassert_is_null(test_pipeline.first_op, "Operations should be NULL after free");
     (void)op;  /* Suppress unused warning */
 }
