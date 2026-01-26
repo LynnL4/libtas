@@ -9,7 +9,7 @@ set(LIBTAS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # Set LIBTAS config variables for CMake conditions
 set(CONFIG_LIBTAS_NS 1)
-set(CONFIG_LIBTAS_OPUS 1)
+set(CONFIG_LIBTAS_OPUS 0)  # Disabled - requires complex opus build
 set(CONFIG_LIBTAS_OGG 1)
 
 # Add libtas source files directly
@@ -53,7 +53,7 @@ target_compile_definitions(app PRIVATE
     CONFIG_LIBTAS_FRAME_MS=20
     CONFIG_LIBTAS_RING_SIZE=4096
     CONFIG_LIBTAS_NS=1
-    CONFIG_LIBTAS_OPUS=1
+    CONFIG_LIBTAS_OPUS=0
     CONFIG_LIBTAS_OGG=1
     CONFIG_TAS_LOG_LEVEL=3
     HEAP_MEM_POOL_SIZE=128000

@@ -9,6 +9,7 @@
 #include <tas/pipeline.h>
 #include <tas/operation.h>
 #include <tas/formats.h>
+#include <tas/log.h>
 #include <string.h>
 
 /* Test frame sizes */
