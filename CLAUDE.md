@@ -4,31 +4,51 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-libtas is a **Tiny Audio Stream Library** for Zephyr RTOS - a lightweight, streaming audio processing library optimized for RAM-constrained MCUs (128KB-512KB). It provides real-time audio processing including noise suppression (SpeexDSP), Opus encoding/decoding, and Ogg container formatting with a pipeline-based zero-copy architecture.
+libtas is a **Tiny Audio Stream Library** for Zephyr RTOS - a lightweight, streaming audio processing library optimized for RAM-constrained MCUs (128KB-512KB). It provides real-time audio processing including noise suppression (SpeexDSP), Opus encoding, and Ogg container formatting with a pipeline-based zero-copy architecture.
 
 **Key constraints**: Memory-optimized (85KB total for full pipeline), real-time capable, no blocking calls, fixed-point arithmetic preferred.
 
+**Note**: This library is currently in development. Examples and tests are not yet implemented.
+
 ## Build System
 
-### Zephyr RTOS Build (Only Supported Method)
-
-The library is a Zephyr module that only builds via `west build`.
-
-```bash
-# Build for native_posix (PC simulation)
-west build -b native_posix
-west build -b native_posix -t run
-
-# Build for hardware (e.g., nRF52840DK)
-west build -b nrf52840dk
-west flash
-```
+The library is a Zephyr module. It does not have standalone tests or examples currently. To use libtas, add it as a module in a Zephyr application's `west.yml` manifest.
 
 ### Module Files
 
-- `module.yml` - Zephyr module configuration
+- `module.yml` - Zephyr module configuration (build: cmake, kconfig: Kconfig)
 - `Kconfig` - Configuration options (CONFIG_LIBTAS_*)
-- `zephyr.cmake` - Build integration using newer API
+- `zephyr.cmake` - Build integration with conditional operation compilation
+
+### Building
+
+Since libtas is a module, you must build it as part of a Zephyr application:
+
+```bash
+# In a Zephyr workspace that includes libtas as a module
+west build -b native_posix  # For PC simulation
+west build -b nrf52840dk     # For hardware
+```
+
+### Adding libtas to a Zephyr Project
+
+Add to your `west.yml` manifest:
+
+```yaml
+manifest:
+  projects:
+    - name: libtas
+      path: modules/libtas
+      url: https://github.com/your-org/libtas
+    - name: speexdsp
+      url-base: https://github.com/xiph/speexdsp
+      revision: speexdsp-1.2.1
+      path: modules/speexdsp
+    - name: opus
+      url-base: https://opus-codec.org/opus
+      revision: v1.6.1
+      path: modules/opus
+```
 
 ## Architecture
 
@@ -115,14 +135,10 @@ Key configuration:
 │   │   └── op_ogg_mux.c
 │   └── port/
 │       └── zephyr.c          # Zephyr platform implementation
-├── examples/
-│   └── zephyr_demo/          # Zephyr RTOS example
-│       ├── src/main.c
-│       ├── prj.conf
-│       └── CMakeLists.txt
 ├── module.yml                # Zephyr module config
 ├── Kconfig                   # Configuration options
 ├── zephyr.cmake              # Build configuration
+├── CLAUDE.md                 # This file - development guidance
 └── README.md                 # User-facing documentation
 ```
 
@@ -137,9 +153,8 @@ Key configuration:
 
 1. **Self-implementation only** - Write original code, reference existing projects for architecture only
 2. **Track memory per operation** - Document exact memory usage in each operation header
-3. **Test before commit** - Every feature must have tests
-4. **No memory leaks** - Verify with valgrind
-5. **Compile-time configuration** - Use Kconfig defines for memory tradeoffs
+3. **No memory leaks** - Verify with valgrind (native_posix builds)
+4. **Compile-time configuration** - Use Kconfig defines for memory tradeoffs
 
 ## Common Tasks
 
@@ -149,29 +164,45 @@ Key configuration:
 2. Implement `process()` and `cleanup()` functions
 3. Create `tas_add_<name>()` helper function
 4. Add operation type to `tas_op_type` enum in `include/tas/types.h`
-5. Wire up in `tas_pipeline_add()` switch statement in `src/pipeline.c`
-6. Document memory usage
+5. Add Kconfig option in `Kconfig` for conditional compilation
+6. Add to `zephyr.cmake` with conditional compilation based on Kconfig
+7. Wire up in `tas_pipeline_add()` switch statement in `src/pipeline.c`
+8. Document memory usage
 
 ### Build for different memory targets
 
-Adjust Kconfig options:
-- `CONFIG_LIBTAS_FRAME_MS` (10ms vs 20ms)
+Adjust Kconfig options in `prj.conf`:
+- `CONFIG_LIBTAS_FRAME_MS` (10ms vs 20ms vs 40ms)
 - `CONFIG_LIBTAS_SAMPLE_RATE` (8kHz vs 16kHz)
+- `CONFIG_LIBTAS_RING_SIZE` (buffer size)
 
 ### Enable/disable features
 
-Use Kconfig options:
-- `CONFIG_LIBTAS_NS` - Noise suppression
-- `CONFIG_LIBTAS_OPUS` - Opus codec
-- `CONFIG_LIBTAS_OGG` - Ogg container
+Use Kconfig options in `prj.conf`:
+- `CONFIG_LIBTAS_NS` - Noise suppression (requires SpeexDSP)
+- `CONFIG_LIBTAS_OPUS` - Opus codec (requires libopus)
+- `CONFIG_LIBTAS_OGG` - Ogg container (no external dependency)
 
 ## Platform Support
 
 **Supported**: Zephyr RTOS only
-- Native POSIX (for PC testing)
-- nRF52840, nRF5340, ESP32, STM32F4/H7, etc.
+- Native POSIX (for PC testing/simulation)
+- nRF52840, nRF5340, ESP32, STM32F4/H7, and other Zephyr-supported boards
 
 **Removed**: POSIX/PC platform - Use native_posix for testing instead.
+
+## Kconfig Options Reference
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_LIBTAS` | n | Main library enable |
+| `CONFIG_LIBTAS_SAMPLE_RATE` | 16000 | Sample rate in Hz (8000-48000) |
+| `CONFIG_LIBTAS_FRAME_MS` | 20 | Frame size in ms (5-40) |
+| `CONFIG_LIBTAS_RING_SIZE` | 4096 | Ring buffer size in bytes |
+| `CONFIG_LIBTAS_NS` | y | Noise suppression (requires SpeexDSP) |
+| `CONFIG_LIBTAS_OPUS` | y | Opus codec (requires libopus) |
+| `CONFIG_LIBTAS_OGG` | y | Ogg container (no dependency) |
+| `CONFIG_TAS_LOG_LEVEL` | 2 | Log level (0=error, 1=warn, 2=info, 3=debug) |
 
 ## References
 
