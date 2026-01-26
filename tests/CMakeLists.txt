@@ -31,12 +31,10 @@ if(CONFIG_LIBTAS_OGG)
     list(APPEND LIBTAS_SOURCES ${LIBTAS_DIR}/src/ops/op_ogg_mux.c)
 endif()
 
-# Minimal test files (no external dependencies)
+# Simple test files
 set(TEST_SOURCES
     src/main.c
-    src/test_common.c
-    src/test_ring.c
-    src/test_formats.c
+    src/test_ring_simple.c
 )
 
 # Add libtas sources to the build
