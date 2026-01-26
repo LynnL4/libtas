@@ -35,6 +35,7 @@ endif()
 set(TEST_SOURCES
     src/main.c
     src/test_ring_simple.c
+    src/test_formats_simple.c
 )
 
 # Add libtas sources to the build
