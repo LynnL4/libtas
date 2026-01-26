@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include <tas/ring.h>
+#include <zephyr/sys/ring_buffer.h>
 
 /* ==========================================================================
  * AUDIO FORMAT
@@ -100,7 +100,7 @@ struct tas_base_op {
     void *state;
 
     /* Ring buffer for inter-operation communication */
-    struct tas_ring ring;
+    struct ring_buf ring;
 
     /* Function pointers */
     int (*process)(struct tas_base_op *op,

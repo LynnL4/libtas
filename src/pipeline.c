@@ -8,7 +8,7 @@
 #include <tas/pipeline.h>
 #include <tas/operation.h>
 #include <tas/formats.h>
-#include <tas/ring.h>
+#include <zephyr/sys/ring_buffer.h>
 #include <tas/config.h>
 #include <tas/log.h>
 #include <zephyr/kernel.h>
@@ -224,10 +224,7 @@ int tas_pipeline_alloc(struct tas_pipeline *pipeline)
                 return -1;
             }
 
-            if (tas_ring_init(&op->ring, op->ring.buffer, ring_size) < 0) {
-                TAS_LOG_ERROR("Failed to init ring buffer\n");
-                return -1;
-            }
+            ring_buf_init(&op->ring, ring_size, op->ring.buffer);
 
             TAS_LOG_MEM("Ring buffer: %zu bytes for op type=%d\n",
                         ring_size, op->type);
@@ -293,10 +290,13 @@ int tas_pipeline_process(struct tas_pipeline *pipeline)
         /* Chain output to next input */
         if (op->next) {
             /* Write to next operation's ring buffer */
-            tas_ring_write(&op->next->ring, output, output_size);
+            ring_buf_put(&op->next->ring, output, output_size);
             k_free(output);
 
-            input = tas_ring_read_ptr(&op->next->ring);
+            /* Get read pointer for zero-copy access */
+            uint8_t *read_ptr;
+            uint32_t read_len = ring_buf_get_claim(&op->next->ring, &read_ptr, op->next->ring.size);
+            input = read_ptr;
             input_size = output_size;
         } else {
             /* Last operation: output is final result */
