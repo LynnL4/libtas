@@ -1,0 +1,8 @@
+# Simple libtas pipeline example
+
+cmake_minimum_required(VERSION 3.20)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(simple_pipeline)
+
+target_sources(app PRIVATE src/main.c)

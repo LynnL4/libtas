@@ -1,0 +1,177 @@
+/**
+ * @file operation.h
+ * @brief Operation API for libtas
+ *
+ * Defines operation types and functions to add operations to the pipeline.
+ */
+
+#ifndef TAS_OPERATION_H
+#define TAS_OPERATION_H
+
+#include <tas/types.h>
+
+/* ==========================================================================
+ * OPERATION TYPE ENUMERATION
+ * ========================================================================== */
+
+enum tas_op_type {
+    TAS_OP_SOURCE = 0,
+    TAS_OP_SINK = 1,
+    TAS_OP_NS = 2,
+    TAS_OP_DEREVERB = 3,
+    TAS_OP_AGC = 4,
+    TAS_OP_RESAMPLE = 5,
+    TAS_OP_VOLUME = 6,
+    TAS_OP_VAD = 7,
+    TAS_OP_OPUS_ENC = 8,
+    TAS_OP_OPUS_DEC = 9,
+    TAS_OP_OGG_MUX = 10,
+    TAS_OP_OGG_DEMUX = 11,
+};
+
+/* ==========================================================================
+ * OPERATION ADDITION FUNCTIONS
+ * ========================================================================== */
+
+/**
+ * @brief Add source operation to pipeline
+ * @param pipeline Pipeline structure
+ * @return 0 on success, negative on error
+ */
+int tas_add_source(struct tas_pipeline *pipeline);
+
+/**
+ * @brief Add stream source operation to pipeline
+ * @param pipeline Pipeline structure
+ * @param config Source configuration
+ * @return 0 on success, negative on error
+ */
+int tas_add_stream_source(struct tas_pipeline *pipeline,
+                          const struct tas_source_config *config);
+
+/**
+ * @brief Add sink operation to pipeline
+ * @param pipeline Pipeline structure
+ * @return 0 on success, negative on error
+ */
+int tas_add_sink(struct tas_pipeline *pipeline);
+
+/**
+ * @brief Add stream sink operation to pipeline
+ * @param pipeline Pipeline structure
+ * @param config Sink configuration
+ * @param path Output file path
+ * @return 0 on success, negative on error
+ */
+int tas_add_stream_sink(struct tas_pipeline *pipeline,
+                        const struct tas_sink_config *config,
+                        const char *path);
+
+/**
+ * @brief Add noise suppression operation to pipeline
+ * @param pipeline Pipeline structure
+ * @param quality NS quality level (0-15)
+ * @param max_noise Maximum noise suppression in dB
+ * @return 0 on success, negative on error
+ */
+int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise);
+
+/**
+ * @brief Add Opus encoder operation to pipeline
+ * @param pipeline Pipeline structure
+ * @param bitrate Target bitrate in bps (0 for default)
+ * @return 0 on success, negative on error
+ */
+int tas_add_opus_enc(struct tas_pipeline *pipeline, int bitrate);
+
+/**
+ * @brief Add Ogg muxer operation to pipeline
+ * @param pipeline Pipeline structure
+ * @return 0 on success, negative on error
+ */
+int tas_add_ogg_mux(struct tas_pipeline *pipeline);
+
+/* ==========================================================================
+ * NOISE SUPPRESSION CONTROL FUNCTIONS
+ * ========================================================================== */
+
+/**
+ * @brief Configure AGC (Automatic Gain Control)
+ * @param pipeline Pipeline structure
+ * @param enable Enable (1) or disable (0)
+ * @param target_level Target dB level
+ * @param max_gain Maximum gain in dB
+ * @return 0 on success, negative on error
+ */
+int tas_ns_set_agc(struct tas_pipeline *pipeline, int enable, int target_level, int max_gain);
+
+/**
+ * @brief Configure VAD (Voice Activity Detection)
+ * @param pipeline Pipeline structure
+ * @param enable Enable (1) or disable (0)
+ * @param probability Probability threshold
+ * @return 0 on success, negative on error
+ */
+int tas_ns_set_vad(struct tas_pipeline *pipeline, int enable, int probability);
+
+/**
+ * @brief Configure dereverb
+ * @param pipeline Pipeline structure
+ * @param enable Enable (1) or disable (0)
+ * @param level Dereverb level
+ * @param decay Decay time
+ * @return 0 on success, negative on error
+ */
+int tas_ns_set_dereverb(struct tas_pipeline *pipeline, int enable, int level, int decay);
+
+/* ==========================================================================
+ * OPUS ENCODER CONTROL FUNCTIONS
+ * ========================================================================== */
+
+/**
+ * @brief Set Opus encoder bitrate
+ * @param pipeline Pipeline structure
+ * @param bitrate Bitrate in bps
+ * @return 0 on success, negative on error
+ */
+int tas_opus_enc_set_bitrate(struct tas_pipeline *pipeline, int bitrate);
+
+/**
+ * @brief Set Opus encoder complexity
+ * @param pipeline Pipeline structure
+ * @param complexity Complexity (0-10)
+ * @return 0 on success, negative on error
+ */
+int tas_opus_enc_set_complexity(struct tas_pipeline *pipeline, int complexity);
+
+/**
+ * @brief Set Opus encoder maximum bandwidth
+ * @param pipeline Pipeline structure
+ * @param bandwidth Bandwidth setting
+ * @return 0 on success, negative on error
+ */
+int tas_opus_enc_set_max_bandwidth(struct tas_pipeline *pipeline, int bandwidth);
+
+/**
+ * @brief Set Opus encoder VBR (Variable Bit Rate)
+ * @param pipeline Pipeline structure
+ * @param enable Enable (1) or disable (0)
+ * @return 0 on success, negative on error
+ */
+int tas_opus_enc_set_vbr(struct tas_pipeline *pipeline, int enable);
+
+/* ==========================================================================
+ * OGG MUXER CONTROL FUNCTIONS
+ * ========================================================================== */
+
+/**
+ * @brief Finalize Ogg stream (write EOS page)
+ * @param pipeline Pipeline structure
+ * @param output Output buffer
+ * @param output_size Input/output size
+ * @return 0 on success, negative on error
+ */
+int tas_ogg_finalize(struct tas_pipeline *pipeline,
+                     uint8_t *output, size_t *output_size);
+
+#endif /* TAS_OPERATION_H */

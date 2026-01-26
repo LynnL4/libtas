@@ -1,0 +1,4 @@
+# Zephyr module configuration for libtas
+build:
+  cmake: zephyr
+  kconfig: Kconfig

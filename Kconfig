@@ -1,0 +1,71 @@
+# Kconfig for libtas - Tiny Audio Stream Library
+
+config LIBTAS
+    bool "Enable libtas audio processing library"
+    select HEAP_MEM_POOL
+    help
+      Enable libtas for audio processing including:
+      - Noise suppression (SpeexDSP)
+      - Opus encoding/decoding
+      - Ogg container muxing
+
+if LIBTAS
+
+config LIBTAS_SAMPLE_RATE
+    int "Sample rate in Hz"
+    default 16000
+    range 8000 48000
+    help
+      Default sample rate for audio processing.
+
+config LIBTAS_FRAME_MS
+    int "Audio frame size in milliseconds"
+    default 20
+    range 5 40
+    help
+      Audio frame size in milliseconds. Smaller values give
+      lower latency but higher overhead. Common values:
+      - 10: Low latency, higher CPU usage
+      - 20: Standard for VoIP
+      - 40: Lower CPU usage, higher latency
+
+config LIBTAS_RING_SIZE
+    int "Ring buffer size in bytes"
+    default 4096
+    range 1024 16384
+    help
+      Size of ring buffers between pipeline stages.
+      Larger values use more memory but reduce risk of overflow.
+
+config LIBTAS_NS
+    bool "Enable noise suppression"
+    select SPEEXDSP
+    default y
+    help
+      Enable SpeexDSP noise suppression
+
+config LIBTAS_OPUS
+    bool "Enable Opus codec"
+    select OPUS
+    default y
+    help
+      Enable Opus audio encoding/decoding
+
+config LIBTAS_OGG
+    bool "Enable Ogg container"
+    default y
+    help
+      Enable Ogg container muxing (self-implemented, no libogg dependency)
+
+config TAS_LOG_LEVEL
+    int "Log level"
+    default 2
+    range 0 3
+    help
+      Log level: 0=error, 1=warning, 2=info, 3=debug
+
+module = LIBTAS
+module-str = libtas
+source "subsys/logging/Kconfig.template.log_config"
+
+endif
