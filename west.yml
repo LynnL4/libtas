@@ -1,0 +1,24 @@
+manifest:
+  defaults:
+    remote: libtas-repos
+
+  remotes:
+    - name: libtas-repos
+      url-base: https://github.com/LynnL4
+
+  projects:
+    - name: zephyr
+      remote: https://github.com/zephyrproject-rtos
+      revision: v3.7.0
+      import: true
+
+    - name: speexdsp
+      url: https://github.com/xiph/speexdsp
+      revision: speexdsp-1.2.1
+
+    - name: opus
+      url: https://opus-codec.org/opus
+      revision: v1.6.1
+
+  self:
+    path: libtas
