@@ -55,6 +55,13 @@ config LIBTAS_OGG
     help
       Enable Ogg container muxing (self-implemented, no libogg dependency)
 
+config LIBTAS_RESAMPLE
+    bool "Enable resample operation"
+    default y
+    help
+      Enable audio resampling (up/down sampling) using linear interpolation.
+      Self-implemented, no external dependencies.
+
 config TAS_LOG_LEVEL
     int "Log level"
     default 2

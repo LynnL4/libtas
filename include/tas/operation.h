@@ -85,6 +85,14 @@ int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise);
 int tas_add_opus_enc(struct tas_pipeline *pipeline, int bitrate);
 
 /**
+ * @brief Add resample operation to pipeline
+ * @param pipeline Pipeline structure
+ * @param target_rate Target sample rate in Hz
+ * @return 0 on success, negative on error
+ */
+int tas_add_resample(struct tas_pipeline *pipeline, int target_rate);
+
+/**
  * @brief Add Ogg muxer operation to pipeline
  * @param pipeline Pipeline structure
  * @return 0 on success, negative on error

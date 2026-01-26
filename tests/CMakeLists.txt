@@ -7,15 +7,18 @@ project(libtas_tests)
 # Include libtas module
 set(LIBTAS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-# Minimal config - disable all features requiring external libraries
+# Minimal config - enable source/ogg/resample for testing, disable NS/Opus/Sink
 set(CONFIG_LIBTAS_NS 0)
 set(CONFIG_LIBTAS_OPUS 0)
-set(CONFIG_LIBTAS_OGG 0)
+set(CONFIG_LIBTAS_OGG 1)
+set(CONFIG_LIBTAS_RESAMPLE 1)
 
-# Add libtas source files (only core, no operations)
+# Add libtas source files (core + operations without external dependencies)
 set(LIBTAS_SOURCES
     ${LIBTAS_DIR}/src/formats.c
     ${LIBTAS_DIR}/src/pipeline.c
+    ${LIBTAS_DIR}/src/ops/op_source.c
+    ${LIBTAS_DIR}/src/ops/op_resample.c
 )
 
 # Conditionally include features
@@ -37,6 +40,7 @@ set(TEST_SOURCES
     src/test_ring_simple.c
     src/test_formats_simple.c
     src/test_pipeline_simple.c
+    src/test_operations_simple.c
 )
 
 # Add libtas sources to the build
@@ -53,7 +57,8 @@ target_compile_definitions(app PRIVATE
     CONFIG_LIBTAS_RING_SIZE=4096
     CONFIG_LIBTAS_NS=0
     CONFIG_LIBTAS_OPUS=0
-    CONFIG_LIBTAS_OGG=0
+    CONFIG_LIBTAS_OGG=1
+    CONFIG_LIBTAS_RESAMPLE=1
     CONFIG_TAS_LOG_LEVEL=3
     HEAP_MEM_POOL_SIZE=128000
 )

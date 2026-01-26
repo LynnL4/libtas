@@ -31,6 +31,10 @@ if(CONFIG_LIBTAS_OGG)
   zephyr_library_sources(src/ops/op_ogg_mux.c)
 endif()
 
+if(CONFIG_LIBTAS_RESAMPLE)
+  zephyr_library_sources(src/ops/op_resample.c)
+endif()
+
 # Include directories
 zephyr_library_include_directories(include)
 
