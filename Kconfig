@@ -39,17 +39,15 @@ config LIBTAS_RING_SIZE
 
 config LIBTAS_NS
     bool "Enable noise suppression"
-    select SPEEXDSP
     default y
     help
-      Enable SpeexDSP noise suppression
+      Enable SpeexDSP noise suppression (requires third_party/speexdsp)
 
 config LIBTAS_OPUS
     bool "Enable Opus codec"
-    select OPUS
     default y
     help
-      Enable Opus audio encoding/decoding
+      Enable Opus audio encoding/decoding (requires third_party/opus-1.6.1)
 
 config LIBTAS_OGG
     bool "Enable Ogg container"
@@ -63,9 +61,5 @@ config TAS_LOG_LEVEL
     range 0 3
     help
       Log level: 0=error, 1=warning, 2=info, 3=debug
-
-module = LIBTAS
-module-str = libtas
-source "subsys/logging/Kconfig.template.log_config"
 
 endif

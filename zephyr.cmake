@@ -20,10 +20,12 @@ zephyr_library_sources(
 # Optional operations
 if(CONFIG_LIBTAS_NS)
   zephyr_library_sources(src/ops/op_ns.c)
+  zephyr_library_include_directories(third_party/speexdsp/include)
 endif()
 
 if(CONFIG_LIBTAS_OPUS)
   zephyr_library_sources(src/ops/op_opus_enc.c)
+  zephyr_library_include_directories(third_party/opus-1.6.1/include)
 endif()
 
 if(CONFIG_LIBTAS_OGG)
