@@ -14,6 +14,9 @@ static const struct {
     const char *name;
 } format_names[] = {
     { TAS_FMT_PCM16, "PCM16" },
+    { TAS_FMT_U8, "U8" },
+    { TAS_FMT_S24LE, "S24LE" },
+    { TAS_FMT_S32LE, "S32LE" },
     { TAS_FMT_OPUS,  "Opus" },
     { TAS_FMT_OGG,   "Ogg" },
     { TAS_FMT_WAV,   "WAV" },
@@ -32,26 +35,32 @@ const char *tas_format_name(uint32_t fourcc)
     return "Unknown";
 }
 
+size_t tas_format_frame_samples(const struct tas_format *fmt)
+{
+    if (!fmt || fmt->sample_rate < TAS_MIN_RATE || fmt->sample_rate > TAS_MAX_RATE ||
+        fmt->frame_ms > TAS_MAX_FRAME_MS) return 0;
+    uint32_t scaled = fmt->sample_rate * fmt->frame_ms;
+    if (fmt->frame_samples) {
+        if (fmt->frame_samples * 1000u > fmt->sample_rate * TAS_MAX_FRAME_MS ||
+            (scaled && scaled != fmt->frame_samples * 1000u)) return 0;
+        return fmt->frame_samples;
+    }
+    return scaled % 1000 ? 0 : scaled / 1000;
+}
+
 size_t tas_format_frame_size(const struct tas_format *fmt)
 {
-    size_t bytes_per_sample;
-
-    if (!fmt) {
-        return 0;
-    }
-
-    bytes_per_sample = tas_format_bytes_per_sample(fmt->fourcc);
-    if (bytes_per_sample == 0) {
-        return 0;
-    }
-
-    /* frame_size = sample_rate * channels * bytes_per_sample * frame_ms / 1000 */
-    return (fmt->sample_rate * fmt->channels * bytes_per_sample * fmt->frame_ms) / 1000;
+    if (!fmt || !fmt->channels || fmt->channels > TAS_MAX_CHANNELS) return 0;
+    return tas_format_frame_samples(fmt) * fmt->channels *
+           tas_format_bytes_per_sample(fmt->fourcc);
 }
 
 size_t tas_format_bytes_per_sample(uint32_t fourcc)
 {
     switch (fourcc) {
+    case TAS_FMT_U8: return 1;
+    case TAS_FMT_S24LE: return 3;
+    case TAS_FMT_S32LE: return 4;
     case TAS_FMT_PCM16:
         return 2;  /* 16-bit PCM */
     case TAS_FMT_OPUS:
@@ -67,31 +76,14 @@ size_t tas_format_bytes_per_sample(uint32_t fourcc)
 
 int tas_format_validate(const struct tas_format *fmt)
 {
-    if (!fmt) {
-        return 0;
-    }
-
-    /* Validate sample rate */
-    if (fmt->sample_rate < 8000 || fmt->sample_rate > 48000) {
-        TAS_LOG_ERROR("Invalid sample rate: %u\n", fmt->sample_rate);
-        return 0;
-    }
-
-    /* Validate channels */
-    if (fmt->channels < 1 || fmt->channels > 2) {
-        TAS_LOG_ERROR("Invalid channel count: %u\n", fmt->channels);
-        return 0;
-    }
-
-    /* Validate frame_ms */
-    if (fmt->frame_ms < 10 || fmt->frame_ms > 60 ||
-        (fmt->sample_rate * fmt->frame_ms) % 1000) {
-        TAS_LOG_ERROR("Invalid frame size: %u ms\n", fmt->frame_ms);
-        return 0;
-    }
+    if (!tas_format_frame_samples(fmt) || !fmt->channels ||
+        fmt->channels > TAS_MAX_CHANNELS) return 0;
 
     /* Validate FOURCC */
     switch (fmt->fourcc) {
+    case TAS_FMT_U8:
+    case TAS_FMT_S24LE:
+    case TAS_FMT_S32LE:
     case TAS_FMT_PCM16:
     case TAS_FMT_OPUS:
     case TAS_FMT_OGG:

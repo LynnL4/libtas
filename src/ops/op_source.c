@@ -8,6 +8,7 @@
 #include <tas/operation.h>
 #include <tas/pipeline.h>
 #include "../port.h"
+#include <errno.h>
 #include <tas/config.h>
 #include <tas/formats.h>
 #include <tas/log.h>
@@ -122,6 +123,7 @@ static void source_cleanup(struct tas_base_op *op)
 
 int tas_add_source(struct tas_pipeline *pipeline)
 {
+    if (pipeline && pipeline->arena) return -ENOTSUP;
     struct tas_base_op *op;
     struct source_state *state;
     const struct wav_header *hdr;
@@ -174,8 +176,8 @@ int tas_add_source(struct tas_pipeline *pipeline)
     if (hdr->audio_format != 1 || hdr->bits_per_sample != 16 ||
         memcmp(hdr->fmt, "fmt ", 4) || hdr->fmt_size != 16 ||
         memcmp(hdr->data, "data", 4) || hdr->data_size > size - sizeof(*hdr) ||
-        hdr->channels < 1 || hdr->channels > 2 ||
-        hdr->sample_rate < 8000 || hdr->sample_rate > 48000 ||
+        hdr->channels < 1 || hdr->channels > TAS_MAX_CHANNELS ||
+        hdr->sample_rate < TAS_MIN_RATE || hdr->sample_rate > TAS_MAX_RATE ||
         hdr->sample_rate * TAS_CONFIG_FRAME_MS % 1000) {
         TAS_LOG_ERROR("Only PCM format supported (got %u)\n", hdr->audio_format);
         tas_free(state);
@@ -226,15 +228,16 @@ int tas_add_source(struct tas_pipeline *pipeline)
 int tas_add_stream_source(struct tas_pipeline *pipeline,
                           const struct tas_source_config *config)
 {
+    if (pipeline && pipeline->arena) return -ENOTSUP;
     struct tas_base_op *op;
     struct source_state *state;
     size_t frame_size;
 
     TAS_LOG_INFO("Adding stream source operation\n");
 
-    if (!pipeline || !config || config->sample_rate < 8000 ||
-        config->sample_rate > 48000 || config->channels < 1 || config->channels > 2 ||
-        config->frame_ms < 10 || config->frame_ms > 60 ||
+    if (!pipeline || !config || config->sample_rate < TAS_MIN_RATE ||
+        config->sample_rate > TAS_MAX_RATE || config->channels < 1 || config->channels > TAS_MAX_CHANNELS ||
+        config->frame_ms < 1 || config->frame_ms > TAS_MAX_FRAME_MS ||
         config->sample_rate * config->frame_ms % 1000) {
         return -1;
     }

@@ -9,7 +9,7 @@ private recordings, vendor build trees and generated binaries out of patches.
 
 1. State the accepted input and produced output formats. Validate before appending a node. A rejected configuration must leave the existing chain usable.
 2. Put portable arithmetic in src/dsp and the pipeline adapter in src/ops. Keep application-specific combinations in examples. Give each stream its own state.
-3. Set data_size to the maximum output bytes. Mark in_place only when the implementation is safe with identical input and output pointers. Reserve memory during setup. Release backend resources in cleanup. The pipeline frees op and state.
+3. Set data_size to the maximum output bytes. Mark in_place only when the implementation is safe with identical input and output pointers. Reserve memory during setup. Release backend resources in cleanup. The pipeline frees heap-backed nodes and rewinds arena storage. Reject arena mode for operations requiring external allocations.
 4. Add the typed API, enum dispatch, relevant CMake and Kconfig switches, and a small example. Record changes to public structure layout in the changelog.
 5. Test invalid input, multiple frames, two concurrent instances, reset, extreme samples and the relevant buffer capacities. Include memory figures with compiler, target and measurement scope for optimizations.
 

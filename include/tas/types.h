@@ -23,11 +23,15 @@
 struct tas_format {
     uint32_t fourcc;       /* Format identifier (FOURCC) */
     uint32_t sample_rate;  /* Sample rate in Hz */
-    uint8_t  channels;     /* Number of channels (1=mono, 2=stereo) */
-    uint8_t  frame_ms;     /* Frame size in milliseconds */
+    uint8_t  channels;      /* Interleaved PCM channels */
+    uint8_t  frame_ms;      /* Exact duration, or 0 for sample-based blocks */
+    uint16_t frame_samples; /* Samples per channel. Zero derives it from frame_ms. */
 };
 
 /* FOURCC format identifiers */
+#define TAS_FMT_U8     0x20203855  /* Unsigned PCM, silence at 128 */
+#define TAS_FMT_S24LE  0x34325350  /* Packed signed PCM, 3 bytes little endian */
+#define TAS_FMT_S32LE  0x32335350  /* Signed PCM, 4 bytes little endian */
 #define TAS_FMT_PCM16  0x31636D70  /* 'mpc1' - 16-bit PCM */
 #define TAS_FMT_OPUS   0x7375704F  /* 'Opus' */
 #define TAS_FMT_OGG    0x67674F20  /* 'Ogg ' */
@@ -80,6 +84,8 @@ struct tas_pipeline {
     size_t capacity[2];
     bool external_buffers;
     bool prepared;
+    uint8_t *arena;
+    size_t arena_size, arena_used;
     const uint8_t *result;
     size_t result_bytes;
 
@@ -110,6 +116,8 @@ struct tas_base_op {
     /* Operation state */
     void *state;
 
+    uint8_t input_channels;
+    bool variable_frames; /* output length can vary after resampling */
     bool in_place; /* may overwrite the previous stage's owned output */
 
     /* Function pointers */

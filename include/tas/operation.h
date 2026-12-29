@@ -10,12 +10,28 @@
 
 #include <tas/types.h>
 
-/* PCM16, 16 kHz, 20 ms. Merge takes stereo. The other stages take mono.
- * AGC uses linear PCM peak/gate units and Q8 gain (256 = unity). */
-int tas_add_mic_merge(struct tas_pipeline *p, bool align);
-int tas_add_highpass(struct tas_pipeline *p);
+#include <tas/dsp.h>
+
+/* Interleaved PCM16, 1..32 channels, 8..192 kHz, up to 120 ms.
+ * The node copies its options and matrix. NULL selects the default mix.
+ * Nonzero max_lag enables delay estimation only for stereo to mono. */
+struct tas_remix_config {
+    const int16_t *matrix_q14; /* [output][input], unity = 16384 */
+    size_t matrix_len; /* number of coefficients */
+    int max_lag;   /* 0 disables estimation, 1..8 samples in either direction */
+};
+/* Convert sample representation without changing rate or channels. */
+int tas_add_convert(struct tas_pipeline *p, uint32_t fourcc);
+int tas_add_remix(struct tas_pipeline *p, int outputs, const struct tas_remix_config *cfg);
+int tas_add_highpass(struct tas_pipeline *p, int cutoff_hz);
 int tas_add_agc(struct tas_pipeline *p, int target, int gate, int max_gain_q8);
 int tas_add_limiter(struct tas_pipeline *p);
+int tas_add_volume(struct tas_pipeline *p, int gain_q8);
+/* Update the first volume node between frames. 256 is unity. */
+int tas_volume_set(struct tas_pipeline *p, int gain_q8);
+int tas_add_vad(struct tas_pipeline *p, int threshold, int hangover_ms);
+/* Snapshot of the first energy detector. The audio stream passes unchanged. */
+int tas_vad_get(const struct tas_pipeline *p, struct tas_vad *result);
 
 enum tas_op_type {
     TAS_OP_SOURCE = 0,
@@ -30,9 +46,10 @@ enum tas_op_type {
     TAS_OP_OPUS_DEC = 9,
     TAS_OP_OGG_MUX = 10,
     TAS_OP_OGG_DEMUX = 11,
-    TAS_OP_MIC_MERGE = 12,
+    TAS_OP_REMIX = 12,
     TAS_OP_HIGHPASS = 13,
     TAS_OP_LIMITER = 14,
+    TAS_OP_CONVERT = 15,
 };
 
 /* ==========================================================================

@@ -28,4 +28,9 @@ jobs:
       - run: cmake -S . -B build -DTAS_WITH_OPUS=${{ matrix.codecs }} -DTAS_WITH_SPEEXDSP=${{ matrix.codecs }}
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
+      - if: matrix.codecs == 'OFF'
+        run: |
+          cmake -S . -B build-static -DTAS_STATIC_ONLY=ON
+          cmake --build build-static --parallel
+          ctest --test-dir build-static --output-on-failure
       - run: cmake --install build --prefix "$RUNNER_TEMP/tas"

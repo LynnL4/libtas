@@ -6,7 +6,7 @@
 static int encode(struct tas_pipeline *p)
 {
     int16_t pcm[640];
-    if (tas_add_mic_merge(p, true) || tas_add_highpass(p)) return 1;
+    if (tas_add_remix(p, 1, NULL) || tas_add_highpass(p, 100)) return 1;
 #ifdef CONFIG_LIBTAS_NS
     if (tas_add_ns(p, 1, -12)) return 1;
 #endif

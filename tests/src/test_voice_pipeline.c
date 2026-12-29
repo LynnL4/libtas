@@ -9,11 +9,11 @@ ZTEST(voice_pipeline, test_independent_streams)
     struct tas_pipeline a, b;
     int16_t stereo[640] = {0};
     size_t na, nb;
-    stereo[2*23] = stereo[2*24+1] = 8000;
+    stereo[2*23] = stereo[2*23+1] = 8000;
     zassert_ok(tas_pipeline_init(&a, TAS_FMT_PCM16, 16000, 2, NULL, 0));
     zassert_ok(tas_pipeline_init(&b, TAS_FMT_PCM16, 16000, 2, NULL, 0));
-    zassert_ok(tas_pipeline_add(&a, TAS_OP_MIC_MERGE, NULL, 0));
-    zassert_ok(tas_add_mic_merge(&b, true));
+    zassert_ok(tas_pipeline_add(&a, TAS_OP_REMIX, (int32_t[]){1}, 1));
+    zassert_ok(tas_add_remix(&b, 1, NULL));
     zassert_equal(a.fmt.channels, 1);
     zassert_ok(tas_pipeline_alloc(&a));
     const uint8_t *pa = tas_pipeline_process_stream(&a, (uint8_t *)stereo, sizeof stereo, &na);
@@ -44,8 +44,8 @@ ZTEST(voice_pipeline, test_chain)
     struct tas_source_config cfg = {.sample_rate=16000, .channels=2, .frame_ms=20};
     zassert_ok(tas_pipeline_init(&p, TAS_FMT_PCM16, 16000, 2, NULL, 0));
     zassert_ok(tas_add_stream_source(&p, &cfg));
-    zassert_ok(tas_add_mic_merge(&p, true));
-    zassert_ok(tas_add_highpass(&p));
+    zassert_ok(tas_add_remix(&p, 1, NULL));
+    zassert_ok(tas_add_highpass(&p, 100));
     zassert_ok(tas_add_resample(&p, 8000));
     for (int i = 0; i < 100; ++i) {
         zassert_ok(tas_pipeline_process_frame(&p, (uint8_t *)in, sizeof in,
@@ -62,8 +62,8 @@ ZTEST(voice_pipeline, test_ring_backpressure)
     struct tas_pipeline p;
     ring_buf_init(&ring, sizeof storage, (uint8_t *)storage);
     zassert_ok(tas_pipeline_init(&p, TAS_FMT_PCM16, 16000, 2, NULL, 0));
-    zassert_ok(tas_add_mic_merge(&p, true));
-    zassert_ok(tas_add_highpass(&p));
+    zassert_ok(tas_add_remix(&p, 1, NULL));
+    zassert_ok(tas_add_highpass(&p, 100));
     zassert_ok(tas_add_agc(&p, 6000, 200, 4096));
     zassert_ok(tas_add_limiter(&p));
     zassert_ok(tas_pipeline_set_buffers(&p, mono, sizeof mono, NULL, 0));
@@ -74,7 +74,7 @@ ZTEST(voice_pipeline, test_ring_backpressure)
         uint8_t *dst;
         zassert_equal(ring_buf_put_claim(&ring, &dst, 1280), 1280);
         memset(dst, 0, 1280);
-        ((int16_t *)dst)[20] = ((int16_t *)dst)[23] = 6000;
+        ((int16_t *)dst)[20] = ((int16_t *)dst)[21] = 6000;
         zassert_ok(ring_buf_put_finish(&ring, 1280));
         zassert_ok(tas_pipeline_process_ring(&p, &ring, &out, &n));
         zassert_equal_ptr(out, mono);

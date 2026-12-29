@@ -259,6 +259,7 @@ static int write_eos_page(struct tas_pipeline *p, struct ogg_mux_state *state,
 
 int tas_add_ogg_mux(struct tas_pipeline *pipeline)
 {
+    if (pipeline && pipeline->arena) return -ENOTSUP;
     struct tas_base_op *op;
     struct ogg_mux_state *state;
     int serial;
@@ -266,6 +267,7 @@ int tas_add_ogg_mux(struct tas_pipeline *pipeline)
     TAS_LOG_INFO("Adding Ogg muxer operation (self-implemented)\n");
 
     if (!pipeline || pipeline->fmt.fourcc != TAS_FMT_OPUS) return -EINVAL;
+    if (pipeline->fmt.channels > 2 || !pipeline->fmt.frame_ms) return -ENOTSUP;
 
     /* Generate serial number using Zephyr uptime */
     serial = (int)(tas_ticks() & 0xFFFF);

@@ -9,6 +9,12 @@
 #ifndef TAS_CONFIG_H
 #define TAS_CONFIG_H
 
+#define TAS_MIN_RATE 8000
+#define TAS_MAX_RATE 192000
+#define TAS_MAX_CHANNELS 32
+#define TAS_MAX_FRAME_MS 120
+#define TAS_MAX_SAMPLES (TAS_MAX_RATE * TAS_MAX_FRAME_MS / 1000)
+
 /* ==========================================================================
  * KCONFIG MAPPINGS
  * ========================================================================== */

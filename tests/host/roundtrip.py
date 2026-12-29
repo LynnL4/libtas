@@ -14,6 +14,7 @@ def run(args, data):
 
 
 raw = run([sys.argv[1]], pcm[:-4])
+assert len(run([sys.argv[1], "--align"], pcm)) == len(mono) * 2
 assert len(raw) == 2 * (len(mono) - 1)
 assert subprocess.run([sys.argv[1]], input=b"abc").returncode != 0
 if len(sys.argv) > 2:

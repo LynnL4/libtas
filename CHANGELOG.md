@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Added separate microphone merge, high-pass, integer AGC and soft limiter operations, with standalone kernels for heap-free applications.
+- Added N-to-M matrix routing with optional stereo delay correction, integer PCM conversion, high-pass filtering, linked AGC, soft limiting, volume ramps and activity detection.
+- Added caller-owned pipeline arenas, a static MCU build profile, explicit sample-count blocks and fractional resampling with variable output lengths.
+- Preserved independent channel histories in SpeexDSP. Downmix explicitly before noise suppression when mono is sufficient.
 - Added host builds, an installable CMake target, PCM and Ogg Opus command-line examples, and Zephyr module discovery.
 - Added reusable per-stream workspaces, external PCM storage and a Zephyr ring consumer.
 - Preserved resampling phase between frames, validated WAV memory bounds and fixed Ogg packet lacing, start-of-stream packet loss and encoder tail trimming.

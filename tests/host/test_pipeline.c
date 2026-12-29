@@ -10,11 +10,11 @@ static void recording(void)
 {
     struct tas_pipeline p;
     int16_t in[640] = {0}, mono[320];
-    in[22] = in[25] = 8000;
+    in[22] = in[23] = 8000;
     CHECK(!tas_pipeline_init(&p, TAS_FMT_PCM16, 16000, 2, NULL, 0));
-    CHECK(tas_add_highpass(&p) == -EINVAL);
-    CHECK(!tas_add_mic_merge(&p, true));
-    CHECK(!tas_add_highpass(&p));
+    CHECK(tas_add_highpass(&p, 0) == -EINVAL);
+    CHECK(!tas_add_remix(&p, 1, NULL));
+    CHECK(!tas_add_highpass(&p, 100));
 #ifdef CONFIG_LIBTAS_NS
     CHECK(!tas_add_ns(&p, 1, -12));
     int rc = tas_ns_set_agc(&p, 1, 14, 24);
@@ -34,7 +34,7 @@ static void recording(void)
 #endif
     }
     tas_pipeline_free(&p);
-    CHECK(!tas_add_mic_merge(&p, true));
+    CHECK(!tas_add_remix(&p, 1, NULL));
     CHECK(!tas_pipeline_set_buffers(&p, mono, sizeof mono-2, NULL, 0));
     CHECK(tas_pipeline_alloc(&p) == -ENOSPC);
     tas_pipeline_free(&p);
@@ -72,8 +72,35 @@ static void ogg(void)
     tas_pipeline_free(&p);
 }
 
+#ifdef CONFIG_LIBTAS_NS
+static void channel_isolation(void)
+{
+    struct tas_pipeline p;
+    CHECK(!tas_pipeline_init(&p, TAS_FMT_PCM16, 16000, 4, NULL, 0));
+    CHECK(!tas_add_ns(&p, 0, -12));
+    int16_t in[1280] = {0};
+    for (int i = 0; i < 320; ++i) in[4*i+2] = (i * 7919 % 16000) - 8000;
+    bool signal = false;
+    for (int block = 0; block < 6; ++block) {
+        size_t n;
+        const int16_t *out = (const int16_t *)tas_pipeline_process_stream(
+            &p, (uint8_t *)in, sizeof in, &n);
+        CHECK(out && n == sizeof in);
+        for (int i = 0; i < 320; ++i) {
+            if (abs(out[4*i+2]) > 100) signal = true;
+            CHECK(abs(out[4*i]) < 10 && abs(out[4*i+1]) < 10 && abs(out[4*i+3]) < 10);
+        }
+    }
+    CHECK(signal);
+    tas_pipeline_free(&p);
+}
+#endif
+
 int main(void)
 {
+#ifdef CONFIG_LIBTAS_NS
+    channel_isolation();
+#endif
     recording();
     resample();
     ogg();

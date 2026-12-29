@@ -7,6 +7,7 @@
 
 #include <tas/operation.h>
 #include "../port.h"
+#include <errno.h>
 #include <tas/pipeline.h>
 #include <tas/config.h>
 #include <tas/formats.h>
@@ -353,6 +354,7 @@ int tas_add_stream_sink(struct tas_pipeline *pipeline,
                         const struct tas_sink_config *config,
                         const char *path)
 {
+    if (pipeline && pipeline->arena) return -ENOTSUP;
     struct tas_base_op *op;
     struct sink_state *state;
     tas_file_t *file;

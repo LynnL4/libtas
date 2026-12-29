@@ -2,9 +2,9 @@
 #include <tas/dsp.h>
 
 /* Unit slope at the knee, asymptotic ceiling at 31000. */
-void tas_limiter_process(const int16_t *in, int16_t *out)
+void tas_limiter_process(const int16_t *in, int16_t *out, size_t count)
 {
-    for (int i = 0; i < TAS_DSP_SAMPLES; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         int32_t x = in[i];
         int32_t magnitude = x < 0 ? -x : x;
         if (magnitude > 26000)

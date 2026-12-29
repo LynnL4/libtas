@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <tas/operation.h>
+#include <tas/formats.h>
 #include "../port.h"
 #include "opus_internal.h"
 #include <errno.h>
@@ -37,8 +38,13 @@ static void cleanup(struct tas_base_op *op)
 
 int tas_add_opus_enc(struct tas_pipeline *p, int bitrate)
 {
+    if (p && p->arena) return -ENOTSUP;
     if (!p || p->fmt.fourcc != TAS_FMT_PCM16 || bitrate < 0) return -EINVAL;
-    int ms = p->fmt.frame_ms;
+    if (p->fmt.channels > 2 || (p->last_op && p->last_op->variable_frames))
+        return -ENOTSUP;
+    uint32_t samples = tas_format_frame_samples(&p->fmt);
+    if (!samples || samples * 1000 % p->fmt.sample_rate) return -EINVAL;
+    int ms = samples * 1000 / p->fmt.sample_rate;
     if (ms != 10 && ms != 20 && ms != 40 && ms != 60) return -EINVAL;
     struct tas_base_op *op = tas_calloc(1, sizeof(*op));
     struct opus_enc_state *s = tas_calloc(1, sizeof(*s));
@@ -65,6 +71,7 @@ int tas_add_opus_enc(struct tas_pipeline *p, int bitrate)
     op->type = TAS_OP_OPUS_ENC;
     op->fmt = p->fmt;
     op->fmt.fourcc = TAS_FMT_OPUS;
+    op->fmt.frame_ms = ms;
     op->state = s;
     op->process = process;
     op->cleanup = cleanup;

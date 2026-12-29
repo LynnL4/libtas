@@ -7,6 +7,10 @@
 #define TAS_FORMATS_H
 
 #include <tas/types.h>
+#include <tas/config.h>
+
+/* Per-channel sample capacity, zero for invalid or fractional blocks. */
+size_t tas_format_frame_samples(const struct tas_format *fmt);
 #include <stddef.h>
 
 /* ==========================================================================

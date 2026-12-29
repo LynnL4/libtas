@@ -32,6 +32,11 @@ int tas_pipeline_init(struct tas_pipeline *pipeline, uint32_t fourcc,
                       const uint8_t *buffer, size_t size);
 
 /**
+ * @brief Initialize a stream with an explicit frame duration.
+ */
+int tas_pipeline_init_format(struct tas_pipeline *p, const struct tas_format *fmt);
+
+/**
  * @brief Reset pipeline (free all operations)
  * @param pipeline Pipeline structure
  */
@@ -58,6 +63,12 @@ int tas_pipeline_add(struct tas_pipeline *pipeline, enum tas_op_type type,
  * @return 0 on success, negative on error
  */
 int tas_pipeline_alloc(struct tas_pipeline *pipeline);
+
+/* Optional fixed storage for PCM nodes, state and workspaces. Set before
+ * adding nodes. No heap fallback. Use aligned storage disjoint from input.
+ * Supports built-in DSP and resampling. Bind external workspaces separately
+ * only if disjoint. Reset rewinds the arena. Free detaches it. */
+int tas_pipeline_set_arena(struct tas_pipeline *p, void *arena, size_t bytes);
 
 /* Optional aligned caller-owned frame buffers. Set before alloc/processing.
  * Do not overlap buffers or process inputs. Use NULL,0 for an unused second
@@ -135,6 +146,11 @@ const uint8_t *tas_pipeline_get_output(struct tas_pipeline *pipeline, size_t *ou
  * @return 0 on success, negative on error
  */
 int tas_pipeline_get_stats(struct tas_pipeline *pipeline, tas_perf_stats_t *stats);
+
+/**
+ * @brief Initialize a stream with an explicit frame duration.
+ */
+int tas_pipeline_init_format(struct tas_pipeline *p, const struct tas_format *fmt);
 
 /**
  * @brief Reset pipeline performance statistics

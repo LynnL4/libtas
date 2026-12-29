@@ -6,8 +6,21 @@ menuconfig LIBTAS
 
 if LIBTAS
 
-config LIBTAS_MIC_MERGE
-    bool "Two-microphone delay estimation and merge"
+config LIBTAS_REMIX
+    bool "Multichannel mixing and routing"
+    default y
+
+config LIBTAS_REMIX_ALIGN
+    bool "Optional delay estimation in stereo downmix"
+    depends on LIBTAS_REMIX
+    default y
+
+config LIBTAS_VOLUME
+    bool "Ramped volume control"
+    default y
+
+config LIBTAS_VAD
+    bool "Energy-based activity detection"
     default y
 
 config LIBTAS_HIGHPASS
@@ -27,7 +40,7 @@ config LIBTAS_PIPELINE
     default y
     select RING_BUFFER
     help
-      Allocate operation state and frame buffers from the Zephyr heap.
+      Use caller-owned static storage or the Zephyr heap.
       Disable for applications using only tas/dsp.h.
 
 if LIBTAS_PIPELINE
@@ -35,12 +48,12 @@ if LIBTAS_PIPELINE
 config LIBTAS_SAMPLE_RATE
     int "Default sample rate in Hz"
     default 16000
-    range 8000 48000
+    range 8000 192000
 
 config LIBTAS_FRAME_MS
     int "Frame duration in ms"
     default 20
-    range 10 60
+    range 1 120
 
 config LIBTAS_NS
     bool "SpeexDSP noise suppression (provide headers and library)"
@@ -54,6 +67,10 @@ config LIBTAS_OPUS
 
 config LIBTAS_OGG
     bool "Ogg Opus muxer"
+    default y
+
+config LIBTAS_CONVERT
+    bool "Integer PCM format conversion"
     default y
 
 config LIBTAS_RESAMPLE
