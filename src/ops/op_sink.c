@@ -6,6 +6,7 @@
  */
 
 #include <tas/operation.h>
+#include "../port.h"
 #include <tas/pipeline.h>
 #include <tas/config.h>
 #include <tas/formats.h>
@@ -69,6 +70,7 @@ static struct tas_file *tas_file_open(const char *path, enum tas_file_mode mode,
         return NULL;
     }
 
+    fs_file_t_init(&file->zfp);
     ret = fs_open(get_zephyr_fp(file), path, flags);
     if (ret < 0) {
         k_free(file);
@@ -115,8 +117,8 @@ static ssize_t tas_file_write(struct tas_file *file, const void *data, size_t si
                 ssize_t written = fs_write(get_zephyr_fp(file),
                                            file->buffer,
                                            file->buffer_pos);
-                if (written < 0) {
-                    return written;
+                if (written != (ssize_t)file->buffer_pos) {
+                    return -1;
                 }
                 file->buffer_pos = 0;
             }
@@ -142,8 +144,8 @@ static int tas_file_flush(struct tas_file *file)
         ssize_t written = fs_write(get_zephyr_fp(file),
                                    file->buffer,
                                    file->buffer_pos);
-        if (written < 0) {
-            ret = (int)written;
+        if (written != (ssize_t)file->buffer_pos) {
+            ret = -1;
         } else {
             file->buffer_pos = 0;
         }
@@ -268,8 +270,10 @@ static int finalize_wav_header(struct sink_state *state)
     state->header.data_size = state->data_written;
     state->header.file_size = sizeof(struct wav_header) - 8 + state->data_written;
 
-    /* Note: We can't seek back to update the header in streaming mode.
-     * The caller should handle this if needed. */
+    if (tas_file_flush(state->file) < 0 ||
+        fs_seek(&state->file->zfp, 0, FS_SEEK_SET) < 0 ||
+        fs_write(&state->file->zfp, &state->header, sizeof state->header) != sizeof state->header)
+        return -1;
 
     state->header_finalized = 1;
 
@@ -289,9 +293,7 @@ static int sink_process(struct tas_base_op *op,
 
     (void)output;
 
-    if (!state) {
-        return -1;
-    }
+    if (!state || !state->file) return -1;
 
     /* Write header if not done */
     if (!state->header_written) {
@@ -302,13 +304,13 @@ static int sink_process(struct tas_base_op *op,
 
     /* Write data to file (with chunking support) */
     written = tas_file_write(state->file, input, input_size);
-    if (written < 0) {
+    if (written < 0 || (size_t)written != input_size) {
         TAS_LOG_ERROR("Failed to write to file\n");
         return -1;
     }
 
     state->data_written += written;
-    *output_size = written;
+    *output_size = 0;
 
     TAS_LOG_DEBUG("Sink: wrote %zd bytes (total: %zu)\n", written, state->data_written);
 
@@ -342,57 +344,11 @@ static void sink_cleanup(struct tas_base_op *op)
 
 int tas_add_sink(struct tas_pipeline *pipeline)
 {
-    struct tas_base_op *op;
-    struct sink_state *state;
-
-    TAS_LOG_INFO("Adding sink operation\n");
-
-    if (!pipeline) {
-        return -1;
-    }
-
-    /* Create operation */
-    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
-    if (!op) {
-        return -1;
-    }
-
-    /* Create state */
-    state = (struct sink_state *)k_calloc(1, sizeof(struct sink_state));
-    if (!state) {
-        k_free(op);
-        return -1;
-    }
-
-    state->fmt = pipeline->fmt;
-    state->file = NULL;
-    state->header_written = 0;
-    state->header_finalized = 0;
-    state->data_written = 0;
-
-    /* Setup operation */
-    op->type = TAS_OP_SINK;
-    op->fmt = state->fmt;
-    op->state = state;
-    op->process = sink_process;
-    op->cleanup = sink_cleanup;
-    op->frame_size = 0;
-    op->data_size = 0;
-
-    TAS_LOG_MEM("Sink: state = %zu bytes\n", sizeof(*state));
-
-    /* Add to pipeline */
-    if (pipeline->last_op) {
-        pipeline->last_op->next = op;
-    } else {
-        pipeline->first_op = op;
-    }
-    pipeline->last_op = op;
-
-    return 0;
+    (void)pipeline;
+    /* Use tas_add_stream_sink with a path and explicit format. */
+    return -ENOTSUP;
 }
 
-/* Streaming sink with file output */
 int tas_add_stream_sink(struct tas_pipeline *pipeline,
                         const struct tas_sink_config *config,
                         const char *path)
@@ -403,7 +359,9 @@ int tas_add_stream_sink(struct tas_pipeline *pipeline,
 
     TAS_LOG_INFO("Adding stream sink operation: %s\n", path ? path : "(null)");
 
-    if (!pipeline || !config) {
+    if (!pipeline || !config || pipeline->fmt.fourcc != TAS_FMT_PCM16 ||
+        config->channels != pipeline->fmt.channels ||
+        config->sample_rate != (int)pipeline->fmt.sample_rate) {
         return -1;
     }
 
@@ -456,12 +414,7 @@ int tas_add_stream_sink(struct tas_pipeline *pipeline,
                 sizeof(*state), config->write_chunk_size);
 
     /* Add to pipeline */
-    if (pipeline->last_op) {
-        pipeline->last_op->next = op;
-    } else {
-        pipeline->first_op = op;
-    }
-    pipeline->last_op = op;
+    tas_append(pipeline, op);
 
     return 0;
 }

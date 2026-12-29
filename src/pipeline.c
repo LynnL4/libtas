@@ -1,18 +1,16 @@
 /**
  * @file pipeline.c
  * @brief Pipeline implementation for libtas
- *
- * Memory: ~256 bytes for pipeline structure
  */
 
 #include <tas/pipeline.h>
+#include "port.h"
 #include <tas/operation.h>
 #include <tas/formats.h>
-#include <zephyr/sys/ring_buffer.h>
 #include <tas/config.h>
 #include <tas/log.h>
-#include <zephyr/kernel.h>
 #include <string.h>
+#include <errno.h>
 
 /* ==========================================================================
  * INTERNAL HELPERS
@@ -34,42 +32,20 @@ static void op_free(struct tas_base_op *op)
 
     /* Free state */
     if (op->state) {
-        k_free(op->state);
+        tas_free(op->state);
     }
 
-    /* Free ring buffer if dynamically allocated */
-    if (op->ring.buffer) {
-        k_free(op->ring.buffer);
-    }
-
-    k_free(op);
+    tas_free(op);
 }
 
 /**
- * @brief Calculate frame size in bytes
+ * @brief Initialize one stream and record its original input format
  */
-static size_t calculate_frame_size(const struct tas_format *fmt)
-{
-    size_t bytes_per_sample;
-
-    bytes_per_sample = tas_format_bytes_per_sample(fmt->fourcc);
-    if (bytes_per_sample == 0) {
-        /* For compressed formats, assume worst case */
-        bytes_per_sample = 2;
-    }
-
-    return (fmt->sample_rate * fmt->channels * bytes_per_sample * fmt->frame_ms) / 1000;
-}
-
-/* ==========================================================================
- * PUBLIC API
- * ========================================================================== */
-
 int tas_pipeline_init(struct tas_pipeline *pipeline, uint32_t fourcc,
                       int sample_rate, int channels,
                       const uint8_t *buffer, size_t size)
 {
-    if (!pipeline) {
+    if (!pipeline || channels < 1 || channels > 2) {
         TAS_LOG_ERROR("Invalid pipeline pointer\n");
         return -1;
     }
@@ -86,9 +62,10 @@ int tas_pipeline_init(struct tas_pipeline *pipeline, uint32_t fourcc,
     /* Set input buffer (for file-based processing, deprecated for streaming) */
     /* For streaming, buffer should be NULL and size should be 0 */
     pipeline->user_context = (void *)buffer;  /* Reuse user_context for legacy buffer */
-    /* Note: We don't store size directly anymore - it's managed by operations */
 
     /* Initialize performance stats */
+    pipeline->input_bytes = size;
+    pipeline->initial_fmt = pipeline->fmt;
     pipeline->perf_enabled = 1;
     pipeline->perf_min_us = UINT64_MAX;
 
@@ -125,6 +102,16 @@ void tas_pipeline_reset(struct tas_pipeline *pipeline)
         op = next;
     }
 
+    for (int i = 0; i < 2; ++i) {
+        if (!pipeline->external_buffers) tas_free(pipeline->scratch[i]);
+        pipeline->scratch[i] = NULL;
+        pipeline->capacity[i] = 0;
+    }
+    pipeline->external_buffers = false;
+    pipeline->prepared = false;
+    pipeline->result = NULL;
+    pipeline->result_bytes = 0;
+    pipeline->fmt = pipeline->initial_fmt;
     pipeline->first_op = NULL;
     pipeline->last_op = NULL;
 
@@ -134,329 +121,169 @@ void tas_pipeline_reset(struct tas_pipeline *pipeline)
 int tas_pipeline_add(struct tas_pipeline *pipeline, enum tas_op_type type,
                      const int32_t *params, size_t params_nb)
 {
-    int ret;
-
-    (void)params;
-    (void)params_nb;
-
-    if (!pipeline) {
-        TAS_LOG_ERROR("Invalid pipeline pointer\n");
-        return -1;
-    }
-
-    /* Call operation-specific add function */
-    /* Each function is responsible for creating and adding the operation */
+    if (!pipeline || (params_nb && !params)) return -EINVAL;
     switch (type) {
     case TAS_OP_SOURCE:
-        ret = tas_add_source(pipeline);
-        break;
-
-    case TAS_OP_SINK:
-        ret = tas_add_sink(pipeline);
-        break;
-
-    case TAS_OP_NS:
-#if TAS_CONFIG_ENABLE_NS
-        if (params_nb < 2) {
-            TAS_LOG_ERROR("NS requires 2 parameters\n");
-            return -1;
-        }
-        ret = tas_add_ns(pipeline, (int)params[0], (int)params[1]);
-#else
-        TAS_LOG_WARN("NS not enabled (SpeexDSP not available)\n");
-        ret = -1;
+        return tas_add_source(pipeline);
+#if !defined(__ZEPHYR__) || defined(CONFIG_LIBTAS_MIC_MERGE)
+    case TAS_OP_MIC_MERGE:
+        return tas_add_mic_merge(pipeline, !params_nb || params[0] != 0);
 #endif
-        break;
-
-    case TAS_OP_OPUS_ENC:
-#if TAS_CONFIG_ENABLE_OPUS
-        if (params_nb < 1) {
-            TAS_LOG_ERROR("Opus enc requires 1 parameter\n");
-            return -1;
-        }
-        ret = tas_add_opus_enc(pipeline, (int)params[0]);
-#else
-        TAS_LOG_WARN("Opus not enabled (libopus not available)\n");
-        ret = -1;
+#if !defined(__ZEPHYR__) || defined(CONFIG_LIBTAS_HIGHPASS)
+    case TAS_OP_HIGHPASS:
+        return tas_add_highpass(pipeline);
 #endif
-        break;
-
-    case TAS_OP_OGG_MUX:
-#if TAS_CONFIG_ENABLE_OGG
-        ret = tas_add_ogg_mux(pipeline);
-#else
-        TAS_LOG_WARN("Ogg not enabled (libogg not available)\n");
-        ret = -1;
+#if !defined(__ZEPHYR__) || defined(CONFIG_LIBTAS_LIMITER)
+    case TAS_OP_LIMITER:
+        return tas_add_limiter(pipeline);
 #endif
-        break;
-
-    case TAS_OP_DEREVERB:
+#if !defined(__ZEPHYR__) || defined(CONFIG_LIBTAS_AGC)
     case TAS_OP_AGC:
+        return params_nb == 3 ? tas_add_agc(pipeline, params[0], params[1], params[2]) : -EINVAL;
+#endif
+#ifdef CONFIG_LIBTAS_RESAMPLE
     case TAS_OP_RESAMPLE:
-    case TAS_OP_VOLUME:
-    case TAS_OP_VAD:
-    case TAS_OP_OPUS_DEC:
-    case TAS_OP_OGG_DEMUX:
+        return params_nb ? tas_add_resample(pipeline, params[0]) : -EINVAL;
+#endif
+#ifdef CONFIG_LIBTAS_SINK
+    case TAS_OP_SINK:
+        return tas_add_sink(pipeline);
+#endif
+#if TAS_CONFIG_ENABLE_NS
+    case TAS_OP_NS:
+        return params_nb >= 2 ? tas_add_ns(pipeline, params[0], params[1]) : -EINVAL;
+#endif
+#if TAS_CONFIG_ENABLE_OPUS
+    case TAS_OP_OPUS_ENC:
+        return params_nb ? tas_add_opus_enc(pipeline, params[0]) : -EINVAL;
+#endif
+#if TAS_CONFIG_ENABLE_OGG
+    case TAS_OP_OGG_MUX:
+        return tas_add_ogg_mux(pipeline);
+#endif
     default:
-        TAS_LOG_ERROR("Unsupported operation type: %d\n", type);
-        ret = -1;
-        break;
+        return -ENOTSUP;
     }
-
-    return ret;
 }
 
-int tas_pipeline_alloc(struct tas_pipeline *pipeline)
+int tas_pipeline_set_buffers(struct tas_pipeline *p, void *first, size_t first_size,
+                             void *second, size_t second_size)
 {
-    struct tas_base_op *op;
-    size_t ring_size = TAS_CONFIG_RING_SIZE;
-
-    if (!pipeline) {
-        return -1;
-    }
-
-    /* Allocate ring buffers for each operation */
-    for (op = pipeline->first_op; op; op = op->next) {
-        if (op->ring.buffer == NULL) {
-            op->ring.buffer = (uint8_t *)k_malloc(ring_size);
-            if (!op->ring.buffer) {
-                TAS_LOG_ERROR("Failed to allocate ring buffer\n");
-                return -1;
-            }
-
-            ring_buf_init(&op->ring, ring_size, op->ring.buffer);
-
-            TAS_LOG_MEM("Ring buffer: %zu bytes for op type=%d\n",
-                        ring_size, op->type);
-        }
-    }
-
-    TAS_LOG_INFO("Pipeline allocation complete\n");
-
+    if (!p || !first || !first_size || (!second && second_size) ||
+        (uintptr_t)first % _Alignof(int16_t) || (uintptr_t)second % _Alignof(int16_t) ||
+        (second && ((uintptr_t)first < (uintptr_t)second
+            ? (uintptr_t)second - (uintptr_t)first < first_size
+            : (uintptr_t)first - (uintptr_t)second < second_size))) return -EINVAL;
+    if (p->scratch[0] || p->scratch[1]) return -EBUSY;
+    p->scratch[0] = first;
+    p->capacity[0] = first_size;
+    p->scratch[1] = second;
+    p->capacity[1] = second_size;
+    p->external_buffers = true;
     return 0;
 }
 
-void tas_pipeline_free(struct tas_pipeline *pipeline)
+int tas_pipeline_alloc(struct tas_pipeline *p)
 {
-    tas_pipeline_reset(pipeline);
-}
-
-int tas_pipeline_process(struct tas_pipeline *pipeline)
-{
-    struct tas_base_op *op;
-    const uint8_t *input;
-    uint8_t *output;
-    size_t input_size;
-    size_t output_size;
-    int ret;
-
-    if (!pipeline) {
-        return -1;
+    if (!p) return -EINVAL;
+    if (p->prepared) return 0;
+    size_t need[2] = {0, 0};
+    unsigned i = 0;
+    for (struct tas_base_op *op = p->first_op; op; op = op->next) {
+        if (op != p->first_op && !op->in_place) i ^= 1;
+        if (!op->process) return -EINVAL;
+        if (op->data_size > need[i]) need[i] = op->data_size;
     }
-
-    if (!pipeline->first_op) {
-        TAS_LOG_WARN("Empty pipeline, nothing to process\n");
-        return 0;
+    for (i = 0; i < 2; ++i) {
+        if (need[i] <= p->capacity[i]) continue;
+        if (p->external_buffers) return -ENOSPC;
+        uint8_t *next = tas_malloc(need[i]);
+        if (!next) return -ENOMEM;
+        tas_free(p->scratch[i]);
+        p->scratch[i] = next;
+        p->capacity[i] = need[i];
+        p->result = NULL;
+        p->result_bytes = 0;
     }
-
-    /* Legacy mode: use buffer from user_context */
-    /* For streaming mode, use tas_pipeline_process_frame() instead */
-    input = (const uint8_t *)pipeline->user_context;
-    input_size = calculate_frame_size(&pipeline->fmt);
-
-    /* Process each operation */
-    for (op = pipeline->first_op; op; op = op->next) {
-        if (!op->process) {
-            TAS_LOG_ERROR("Operation has no process function\n");
-            return -1;
-        }
-
-        /* Allocate output buffer */
-        output_size = op->data_size;
-        output = (uint8_t *)k_malloc(output_size);
-        if (!output) {
-            TAS_LOG_ERROR("Failed to allocate output buffer\n");
-            return -1;
-        }
-
-        /* Process */
-        ret = op->process(op, input, input_size, output, &output_size);
-        if (ret < 0) {
-            TAS_LOG_ERROR("Operation failed: type=%d\n", op->type);
-            k_free(output);
-            return ret;
-        }
-
-        /* Chain output to next input */
-        if (op->next) {
-            /* Write to next operation's ring buffer */
-            ring_buf_put(&op->next->ring, output, output_size);
-            k_free(output);
-
-            /* Get read pointer for zero-copy access */
-            uint8_t *read_ptr;
-            uint32_t read_len = ring_buf_get_claim(&op->next->ring, &read_ptr, op->next->ring.size);
-            input = read_ptr;
-            input_size = output_size;
-        } else {
-            /* Last operation: output is final result */
-            k_free(output);
-        }
-    }
-
-    TAS_LOG_DEBUG("Pipeline process complete\n");
-
+    p->prepared = true;
     return 0;
 }
 
-/* Streaming API: Process one frame */
-int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
-                                const uint8_t *input, size_t input_size,
-                                uint8_t *output, size_t *output_size)
+void tas_pipeline_free(struct tas_pipeline *p)
 {
-    struct tas_base_op *op;
-    const uint8_t *current_input;
-    uint8_t *current_output;
-    size_t current_input_size;
-    size_t current_output_size;
-    int ret;
-    uint64_t start_time, end_time, elapsed_us;
+    tas_pipeline_reset(p);
+}
 
-    if (!pipeline || !output || !output_size) {
-        return -1;
+static int run(struct tas_pipeline *p, const uint8_t *input, size_t n)
+{
+    if (!p) return -EINVAL;
+    p->result = NULL;
+    p->result_bytes = 0;
+    if (!p->first_op) return 0;
+    if (!input && n) return -EINVAL;
+    int rc = tas_pipeline_alloc(p);
+    if (rc) return rc;
+    uint32_t start = tas_ticks();
+    unsigned i = 0;
+    for (struct tas_base_op *op = p->first_op; op; op = op->next) {
+        if (op != p->first_op && !op->in_place) i ^= 1;
+        size_t size = op->data_size;
+        if (!n && op->type != TAS_OP_SOURCE) return -EINVAL;
+        rc = op->process(op, input, n, p->scratch[i], &size);
+        if (rc < 0) return rc;
+        if (size > op->data_size) return -EOVERFLOW;
+        input = p->scratch[i];
+        n = size;
+        if (!n) break;
     }
-
-    if (!pipeline->first_op) {
-        TAS_LOG_WARN("Empty pipeline, nothing to process\n");
-        *output_size = 0;
-        return 0;
+    p->result = input;
+    p->result_bytes = n;
+    if (p->perf_enabled) {
+        uint64_t us = tas_us(tas_ticks() - start);
+        p->perf_total_us += us;
+        p->perf_frame_count++;
+        p->perf_last_us = us;
+        if (us > p->perf_max_us) p->perf_max_us = us;
+        if (us < p->perf_min_us) p->perf_min_us = us;
     }
-
-    /* Start performance measurement */
-    start_time = k_uptime_get();
-
-    current_input = input;
-    current_input_size = input_size;
-    current_output = NULL;
-    current_output_size = 0;
-
-    /* Process each operation */
-    for (op = pipeline->first_op; op; op = op->next) {
-        if (!op->process) {
-            TAS_LOG_ERROR("Operation has no process function\n");
-            return -1;
-        }
-
-        /* Allocate output buffer for this operation */
-        current_output_size = op->data_size ? op->data_size : current_input_size * 2;
-        current_output = (uint8_t *)k_malloc(current_output_size);
-        if (!current_output) {
-            TAS_LOG_ERROR("Failed to allocate output buffer\n");
-            return -1;
-        }
-
-        /* Process this operation */
-        ret = op->process(op, current_input, current_input_size,
-                          current_output, &current_output_size);
-        if (ret < 0) {
-            TAS_LOG_ERROR("Operation failed: type=%d\n", op->type);
-            k_free(current_output);
-            return ret;
-        }
-
-        /* Chain output to next input */
-        if (op->next) {
-            /* Free previous input buffer (if not the original input) */
-            if (current_input != input) {
-                k_free((void *)current_input);
-            }
-
-            /* Output becomes next input */
-            current_input = current_output;
-            current_input_size = current_output_size;
-        } else {
-            /* Last operation: copy to output buffer */
-            if (current_output_size > *output_size) {
-                TAS_LOG_ERROR("Output buffer too small: need %zu, have %zu\n",
-                              current_output_size, *output_size);
-                k_free(current_output);
-                return -1;
-            }
-            memcpy(output, current_output, current_output_size);
-            *output_size = current_output_size;
-            k_free(current_output);
-        }
-    }
-
-    /* End performance measurement */
-    end_time = k_uptime_get();
-    elapsed_us = (end_time - start_time) * 1000;  /* Convert ms to us */
-
-    /* Update performance statistics */
-    if (pipeline->perf_enabled) {
-        pipeline->perf_total_us += elapsed_us;
-        pipeline->perf_frame_count++;
-        pipeline->perf_last_us = elapsed_us;
-
-        if (elapsed_us > pipeline->perf_max_us) {
-            pipeline->perf_max_us = elapsed_us;
-        }
-        if (elapsed_us < pipeline->perf_min_us) {
-            pipeline->perf_min_us = elapsed_us;
-        }
-    }
-
-    TAS_LOG_DEBUG("Pipeline frame process complete: %zu bytes, %llu us\n",
-                  *output_size, (unsigned long long)elapsed_us);
-
     return 0;
 }
 
-/* Streaming API: Process and get output pointer (zero-copy) */
-const uint8_t *tas_pipeline_process_stream(struct tas_pipeline *pipeline,
-                                           const uint8_t *input, size_t input_size,
-                                           size_t *output_size)
+int tas_pipeline_process(struct tas_pipeline *p)
 {
-    static uint8_t *static_buffer = NULL;
-    static size_t static_buffer_size = 0;
-    int ret;
-
-    if (!pipeline || !output_size) {
-        return NULL;
-    }
-
-    /* Allocate static buffer if needed */
-    if (!static_buffer || static_buffer_size < input_size * 2) {
-        if (static_buffer) {
-            k_free(static_buffer);
-        }
-        static_buffer_size = input_size * 2;
-        static_buffer = (uint8_t *)k_malloc(static_buffer_size);
-        if (!static_buffer) {
-            return NULL;
-        }
-    }
-
-    /* Process frame */
-    *output_size = static_buffer_size;
-    ret = tas_pipeline_process_frame(pipeline, input, input_size,
-                                      static_buffer, output_size);
-    if (ret < 0) {
-        return NULL;
-    }
-
-    return static_buffer;
+    return p ? run(p, p->user_context, p->input_bytes) : -EINVAL;
 }
 
-const uint8_t *tas_pipeline_get_output(struct tas_pipeline *pipeline, size_t *out_size)
+int tas_pipeline_process_frame(struct tas_pipeline *p, const uint8_t *input,
+                               size_t n, uint8_t *output, size_t *size)
 {
-    (void)pipeline;
-    (void)out_size;
+    if (!p || !output || !size) return -EINVAL;
+    if (p->last_op && p->last_op->fmt.fourcc == TAS_FMT_PCM16 &&
+        *size < p->last_op->data_size) return -ENOSPC;
+    int rc = run(p, input, n);
+    if (rc) return rc;
+    if (p->result_bytes > *size) return -ENOSPC;
+    *size = p->result_bytes;
+    if (*size) memmove(output, p->result, *size);
+    return 0;
+}
 
-    /* Deprecated: use streaming API instead */
-    TAS_LOG_WARN("tas_pipeline_get_output is deprecated, use streaming API\n");
+const uint8_t *tas_pipeline_process_stream(struct tas_pipeline *p,
+                                           const uint8_t *input, size_t n,
+                                           size_t *size)
+{
+    if (!size) return NULL;
+    *size = 0;
+    if (run(p, input, n)) return NULL;
+    *size = p->result_bytes;
+    return p->result;
+}
 
-    return NULL;
+const uint8_t *tas_pipeline_get_output(struct tas_pipeline *p, size_t *size)
+{
+    if (!p || !size) return NULL;
+    *size = p->result_bytes;
+    return p->result;
 }
 
 /* Get performance statistics */
@@ -497,3 +324,28 @@ int tas_pipeline_reset_stats(struct tas_pipeline *pipeline)
 
     return 0;
 }
+
+#ifdef __ZEPHYR__
+int tas_pipeline_process_ring(struct tas_pipeline *p, struct ring_buf *input,
+                              const uint8_t **out, size_t *bytes)
+{
+    if (!p || !input || !out || !bytes || !p->first_op ||
+        p->initial_fmt.fourcc != TAS_FMT_PCM16) return -EINVAL;
+    *out = NULL;
+    *bytes = 0;
+    size_t need = tas_format_frame_size(&p->initial_fmt);
+    if (ring_buf_size_get(input) < need) return -EAGAIN;
+    uint8_t *frame;
+    uint32_t n = ring_buf_get_claim(input, &frame, need);
+    if (n != need) {
+        ring_buf_get_finish(input, 0);
+        return -ENOTSUP; /* wrap: size the ring in whole frames */
+    }
+    int rc = run(p, frame, n);
+    int done = ring_buf_get_finish(input, rc ? 0 : n);
+    if (rc || done) return rc ? rc : done;
+    *out = p->result;
+    *bytes = p->result_bytes;
+    return 0;
+}
+#endif

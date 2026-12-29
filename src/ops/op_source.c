@@ -7,10 +7,10 @@
 
 #include <tas/operation.h>
 #include <tas/pipeline.h>
+#include "../port.h"
 #include <tas/config.h>
 #include <tas/formats.h>
 #include <tas/log.h>
-#include <zephyr/kernel.h>
 #include <string.h>
 
 /* WAV header structure (simplified) */
@@ -75,7 +75,8 @@ static int source_process(struct tas_base_op *op,
         /* For streaming, input comes from the pipeline frame input.
          * The source operation just passes through the input data. */
         if (input && input_size > 0) {
-            to_copy = (frame_size < input_size) ? frame_size : input_size;
+            if (input_size > frame_size) return -1;
+            to_copy = input_size;
             memcpy(output, input, to_copy);
             *output_size = to_copy;
         } else {
@@ -109,12 +110,12 @@ static int source_process(struct tas_base_op *op,
 static void source_cleanup(struct tas_base_op *op)
 {
     if (op && op->state) {
-        struct source_state *state = (struct source_state *)op->state;
+
 
         /* File-based source not implemented */
 
-        TAS_LOG_MEM("Source: freed state (%zu bytes)\n", sizeof(*state));
-        k_free(op->state);
+        TAS_LOG_MEM("Source: freed state (%zu bytes)\n", sizeof(struct source_state));
+        tas_free(op->state);
         op->state = NULL;
     }
 }
@@ -136,28 +137,25 @@ int tas_add_source(struct tas_pipeline *pipeline)
 
     /* Get buffer from user_context (legacy API) */
     buffer = (const uint8_t *)pipeline->user_context;
-    /* For legacy API, we need to know the size.
-     * This is a limitation - caller must use streaming API instead. */
-    size = 1024 * 1024;  /* Default to 1MB for legacy */
-
+    size = pipeline->input_bytes;
     /* Create operation */
-    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct source_state *)k_calloc(1, sizeof(struct source_state));
+    state = (struct source_state *)tas_calloc(1, sizeof(struct source_state));
     if (!state) {
-        k_free(op);
+        tas_free(op);
         return -1;
     }
 
     /* Parse WAV header */
     if (size < sizeof(struct wav_header)) {
         TAS_LOG_ERROR("Input too small for WAV header\n");
-        k_free(state);
-        k_free(op);
+        tas_free(state);
+        tas_free(op);
         return -1;
     }
 
@@ -167,22 +165,27 @@ int tas_add_source(struct tas_pipeline *pipeline)
     if (memcmp(hdr->riff, "RIFF", 4) != 0 ||
         memcmp(hdr->wave, "WAVE", 4) != 0) {
         TAS_LOG_ERROR("Invalid WAV file (missing RIFF/WAVE)\n");
-        k_free(state);
-        k_free(op);
+        tas_free(state);
+        tas_free(op);
         return -1;
     }
 
     /* Check format */
-    if (hdr->audio_format != 1) {
+    if (hdr->audio_format != 1 || hdr->bits_per_sample != 16 ||
+        memcmp(hdr->fmt, "fmt ", 4) || hdr->fmt_size != 16 ||
+        memcmp(hdr->data, "data", 4) || hdr->data_size > size - sizeof(*hdr) ||
+        hdr->channels < 1 || hdr->channels > 2 ||
+        hdr->sample_rate < 8000 || hdr->sample_rate > 48000 ||
+        hdr->sample_rate * TAS_CONFIG_FRAME_MS % 1000) {
         TAS_LOG_ERROR("Only PCM format supported (got %u)\n", hdr->audio_format);
-        k_free(state);
-        k_free(op);
+        tas_free(state);
+        tas_free(op);
         return -1;
     }
 
     /* Fill state */
     state->data = buffer;
-    state->size = size;
+    state->size = sizeof(*hdr) + hdr->data_size;
     state->data_start = sizeof(struct wav_header);
     state->offset = state->data_start;
     state->is_streaming = 0;
@@ -191,7 +194,7 @@ int tas_add_source(struct tas_pipeline *pipeline)
     state->fmt.fourcc = TAS_FMT_PCM16;
     state->fmt.sample_rate = hdr->sample_rate;
     state->fmt.channels = hdr->channels;
-    state->fmt.frame_ms = 20;  /* Default */
+    state->fmt.frame_ms = TAS_CONFIG_FRAME_MS;
 
     state->initialized = 1;
 
@@ -201,7 +204,7 @@ int tas_add_source(struct tas_pipeline *pipeline)
     op->state = state;
     op->process = source_process;
     op->cleanup = source_cleanup;
-    op->frame_size = (hdr->sample_rate * 20 / 1000) * hdr->channels * 2;
+    op->frame_size = tas_format_frame_size(&state->fmt);
     op->data_size = op->frame_size;
 
     TAS_LOG_INFO("Source: %u Hz, %u ch, %u-bit\n",
@@ -211,12 +214,7 @@ int tas_add_source(struct tas_pipeline *pipeline)
     TAS_LOG_MEM("Source: state = %zu bytes\n", sizeof(*state));
 
     /* Add to pipeline */
-    if (pipeline->last_op) {
-        pipeline->last_op->next = op;
-    } else {
-        pipeline->first_op = op;
-    }
-    pipeline->last_op = op;
+    tas_append(pipeline, op);
 
     /* Update pipeline format */
     pipeline->fmt = state->fmt;
@@ -234,7 +232,10 @@ int tas_add_stream_source(struct tas_pipeline *pipeline,
 
     TAS_LOG_INFO("Adding stream source operation\n");
 
-    if (!pipeline || !config) {
+    if (!pipeline || !config || config->sample_rate < 8000 ||
+        config->sample_rate > 48000 || config->channels < 1 || config->channels > 2 ||
+        config->frame_ms < 10 || config->frame_ms > 60 ||
+        config->sample_rate * config->frame_ms % 1000) {
         return -1;
     }
 
@@ -243,15 +244,15 @@ int tas_add_stream_source(struct tas_pipeline *pipeline,
                  config->channels * 2;  /* 16-bit PCM */
 
     /* Create operation */
-    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
+    op = (struct tas_base_op *)tas_calloc(1, sizeof(struct tas_base_op));
     if (!op) {
         return -1;
     }
 
     /* Create state */
-    state = (struct source_state *)k_calloc(1, sizeof(struct source_state));
+    state = (struct source_state *)tas_calloc(1, sizeof(struct source_state));
     if (!state) {
-        k_free(op);
+        tas_free(op);
         return -1;
     }
 
@@ -287,12 +288,7 @@ int tas_add_stream_source(struct tas_pipeline *pipeline,
     TAS_LOG_MEM("Stream source: state = %zu bytes\n", sizeof(*state));
 
     /* Add to pipeline */
-    if (pipeline->last_op) {
-        pipeline->last_op->next = op;
-    } else {
-        pipeline->first_op = op;
-    }
-    pipeline->last_op = op;
+    tas_append(pipeline, op);
 
     return 0;
 }

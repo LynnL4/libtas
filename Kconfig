@@ -1,72 +1,73 @@
-# Kconfig for libtas - Tiny Audio Stream Library
-
-config LIBTAS
-    bool "Enable libtas audio processing library"
-    select HEAP_MEM_POOL
+# SPDX-License-Identifier: Apache-2.0
+menuconfig LIBTAS
+    bool "Tiny Audio Stream"
     help
-      Enable libtas for audio processing including:
-      - Noise suppression (SpeexDSP)
-      - Opus encoding/decoding
-      - Ogg container muxing
+      Enable the allocation-free PCM16 speech front end.
 
 if LIBTAS
 
+config LIBTAS_MIC_MERGE
+    bool "Two-microphone delay estimation and merge"
+    default y
+
+config LIBTAS_HIGHPASS
+    bool "First-order DC blocker"
+    default y
+
+config LIBTAS_AGC
+    bool "Integer automatic gain control"
+    default y
+
+config LIBTAS_LIMITER
+    bool "Soft peak limiter"
+    default y
+
+config LIBTAS_PIPELINE
+    bool "Composable audio pipeline"
+    default y
+    select RING_BUFFER
+    help
+      Allocate operation state and frame buffers from the Zephyr heap.
+      Disable for applications using only tas/dsp.h.
+
+if LIBTAS_PIPELINE
+
 config LIBTAS_SAMPLE_RATE
-    int "Sample rate in Hz"
+    int "Default sample rate in Hz"
     default 16000
     range 8000 48000
-    help
-      Default sample rate for audio processing.
 
 config LIBTAS_FRAME_MS
-    int "Audio frame size in milliseconds"
+    int "Frame duration in ms"
     default 20
-    range 5 40
-    help
-      Audio frame size in milliseconds. Smaller values give
-      lower latency but higher overhead. Common values:
-      - 10: Low latency, higher CPU usage
-      - 20: Standard for VoIP
-      - 40: Lower CPU usage, higher latency
-
-config LIBTAS_RING_SIZE
-    int "Ring buffer size in bytes"
-    default 4096
-    range 1024 16384
-    help
-      Size of ring buffers between pipeline stages.
-      Larger values use more memory but reduce risk of overflow.
+    range 10 60
 
 config LIBTAS_NS
-    bool "Enable noise suppression"
-    default y
+    bool "SpeexDSP noise suppression (provide headers and library)"
     help
-      Enable SpeexDSP noise suppression (requires third_party/speexdsp)
+      Requires the application to provide speex/speex_preprocess.h and SpeexDSP.
 
 config LIBTAS_OPUS
-    bool "Enable Opus codec"
-    default y
+    bool "Opus encoder (provide headers and library)"
     help
-      Enable Opus audio encoding/decoding (requires third_party/opus-1.6.1)
+      Requires the application to provide opus.h and libopus.
 
 config LIBTAS_OGG
-    bool "Enable Ogg container"
+    bool "Ogg Opus muxer"
     default y
-    help
-      Enable Ogg container muxing (self-implemented, no libogg dependency)
 
 config LIBTAS_RESAMPLE
-    bool "Enable resample operation"
+    bool "Linear resampler"
     default y
-    help
-      Enable audio resampling (up/down sampling) using linear interpolation.
-      Self-implemented, no external dependencies.
+
+config LIBTAS_SINK
+    bool "Filesystem WAV sink"
+    depends on FILE_SYSTEM
 
 config TAS_LOG_LEVEL
-    int "Log level"
-    default 2
+    int "Log level (0 error, 1 warning, 2 info, 3 debug)"
+    default 1
     range 0 3
-    help
-      Log level: 0=error, 1=warning, 2=info, 3=debug
 
+endif
 endif

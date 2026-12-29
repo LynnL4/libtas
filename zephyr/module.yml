@@ -1,0 +1,4 @@
+name: libtas
+build:
+  cmake: zephyr
+  kconfig: Kconfig

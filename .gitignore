@@ -3,7 +3,7 @@ build/
 build-*/
 
 # Zephyr build artifacts
-zephyr/
+/build-zephyr/
 *.zephyr
 *.elf
 *.bin

@@ -10,9 +10,12 @@
 
 #include <tas/types.h>
 
-/* ==========================================================================
- * OPERATION TYPE ENUMERATION
- * ========================================================================== */
+/* PCM16, 16 kHz, 20 ms. Merge takes stereo. The other stages take mono.
+ * AGC uses linear PCM peak/gate units and Q8 gain (256 = unity). */
+int tas_add_mic_merge(struct tas_pipeline *p, bool align);
+int tas_add_highpass(struct tas_pipeline *p);
+int tas_add_agc(struct tas_pipeline *p, int target, int gate, int max_gain_q8);
+int tas_add_limiter(struct tas_pipeline *p);
 
 enum tas_op_type {
     TAS_OP_SOURCE = 0,
@@ -27,6 +30,9 @@ enum tas_op_type {
     TAS_OP_OPUS_DEC = 9,
     TAS_OP_OGG_MUX = 10,
     TAS_OP_OGG_DEMUX = 11,
+    TAS_OP_MIC_MERGE = 12,
+    TAS_OP_HIGHPASS = 13,
+    TAS_OP_LIMITER = 14,
 };
 
 /* ==========================================================================
@@ -70,8 +76,8 @@ int tas_add_stream_sink(struct tas_pipeline *pipeline,
 /**
  * @brief Add noise suppression operation to pipeline
  * @param pipeline Pipeline structure
- * @param quality NS quality level (0-15)
- * @param max_noise Maximum noise suppression in dB
+ * @param quality Enable denoise when positive (0..15)
+ * @param max_noise Suppression limit in dB (e.g. -12 or 12)
  * @return 0 on success, negative on error
  */
 int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise);
@@ -104,10 +110,10 @@ int tas_add_ogg_mux(struct tas_pipeline *pipeline);
  * ========================================================================== */
 
 /**
- * @brief Configure AGC (Automatic Gain Control)
+ * @brief Configure the SpeexDSP backend AGC if supported. Use tas_add_agc for independent gain control.
  * @param pipeline Pipeline structure
  * @param enable Enable (1) or disable (0)
- * @param target_level Target dB level
+ * @param target_level Positive target attenuation in dB below full scale (1..60)
  * @param max_gain Maximum gain in dB
  * @return 0 on success, negative on error
  */
@@ -176,7 +182,8 @@ int tas_opus_enc_set_vbr(struct tas_pipeline *pipeline, int enable);
  * @brief Finalize Ogg stream (write EOS page)
  * @param pipeline Pipeline structure
  * @param output Output buffer
- * @param output_size Input/output size
+ * @param output_size Capacity on entry and bytes written on success. Provide at least
+ * 1308 bytes for a pipeline with an encoder. Use a separate output buffer.
  * @return 0 on success, negative on error
  */
 int tas_ogg_finalize(struct tas_pipeline *pipeline,

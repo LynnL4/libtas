@@ -1,0 +1,31 @@
+name: Host tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, codecs: 'OFF', flags: '' }
+          - { cc: gcc, codecs: 'ON', flags: '' }
+          - { cc: clang, codecs: 'ON', flags: '-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' }
+    env:
+      CC: ${{ matrix.cc }}
+      CFLAGS: -Wall -Wextra -Werror -pedantic ${{ matrix.flags }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/third_party/
+            !/tests/build_test/
+      - if: matrix.codecs == 'ON'
+        run: sudo apt-get update && sudo apt-get install -y libopus-dev libspeexdsp-dev ffmpeg
+      - run: cmake -S . -B build -DTAS_WITH_OPUS=${{ matrix.codecs }} -DTAS_WITH_SPEEXDSP=${{ matrix.codecs }}
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure
+      - run: cmake --install build --prefix "$RUNNER_TEMP/tas"

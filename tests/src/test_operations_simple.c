@@ -35,31 +35,14 @@ ZTEST(operations_tests, test_add_stream_source)
     tas_pipeline_free(&pipeline);
 }
 
-ZTEST(operations_tests, test_source_ogg_chain)
+ZTEST(operations_tests, test_reject_pcm_to_ogg)
 {
     struct tas_pipeline pipeline;
-    struct tas_source_config src_config = {
-        .sample_rate = 16000,
-        .channels = 1,
-        .frame_ms = 20,
-    };
-    int ret;
-
-    ret = tas_pipeline_init(&pipeline, TAS_FMT_OPUS, 16000, 1, NULL, 0);
-    zassert_equal(ret, 0, "Init should succeed");
-
-    ret = tas_add_stream_source(&pipeline, &src_config);
-    zassert_equal(ret, 0, "Add source should succeed");
-
-    ret = tas_add_ogg_mux(&pipeline);
-    zassert_equal(ret, 0, "Add ogg mux should succeed");
-
-    zassert_not_equal(pipeline.first_op, NULL, "Should have first operation");
-    zassert_equal(pipeline.first_op->type, TAS_OP_SOURCE, "First should be source");
-    zassert_not_equal(pipeline.first_op->next, NULL, "Source should have next");
-    zassert_equal(pipeline.first_op->next->type, TAS_OP_OGG_MUX, "Second should be ogg mux");
-    zassert_equal(pipeline.first_op->next->next, NULL, "Ogg mux should be last");
-
+    zassert_ok(tas_pipeline_init(&pipeline, TAS_FMT_PCM16, 16000, 1, NULL, 0));
+    struct tas_source_config config = {16000, 1, 20, NULL};
+    zassert_ok(tas_add_stream_source(&pipeline, &config));
+    zassert_true(tas_add_ogg_mux(&pipeline) < 0);
+    zassert_equal_ptr(pipeline.first_op, pipeline.last_op);
     tas_pipeline_free(&pipeline);
 }
 
@@ -137,24 +120,13 @@ ZTEST(ogg_tests, test_ogg_finalize)
     tas_pipeline_free(&pipeline);
 }
 
-ZTEST(ogg_tests, test_ogg_after_source)
+ZTEST(ogg_tests, test_reject_second_mux)
 {
     struct tas_pipeline pipeline;
-    struct tas_source_config src_config = {16000, 1, 20, NULL};
-    int ret;
-
-    ret = tas_pipeline_init(&pipeline, TAS_FMT_OPUS, 16000, 1, NULL, 0);
-    zassert_equal(ret, 0, "Init should succeed");
-
-    ret = tas_add_stream_source(&pipeline, &src_config);
-    zassert_equal(ret, 0, "Add source should succeed");
-
-    ret = tas_add_ogg_mux(&pipeline);
-    zassert_equal(ret, 0, "Add ogg mux should succeed");
-
-    zassert_equal(pipeline.first_op->type, TAS_OP_SOURCE, "First should be source");
-    zassert_equal(pipeline.first_op->next->type, TAS_OP_OGG_MUX, "Second should be ogg mux");
-
+    zassert_ok(tas_pipeline_init(&pipeline, TAS_FMT_OPUS, 48000, 1, NULL, 0));
+    zassert_ok(tas_add_ogg_mux(&pipeline));
+    zassert_true(tas_add_ogg_mux(&pipeline) < 0);
+    zassert_equal_ptr(pipeline.first_op, pipeline.last_op);
     tas_pipeline_free(&pipeline);
 }
 

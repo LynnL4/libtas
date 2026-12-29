@@ -8,7 +8,10 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
+#ifdef __ZEPHYR__
 #include <zephyr/sys/ring_buffer.h>
+#endif
 
 /* ==========================================================================
  * AUDIO FORMAT
@@ -59,7 +62,6 @@ struct tas_ring;
 
 /**
  * @brief Pipeline structure
- * Memory: ~256 bytes
  */
 struct tas_pipeline {
     /* Audio format */
@@ -71,6 +73,15 @@ struct tas_pipeline {
 
     /* User context */
     void *user_context;
+    size_t input_bytes;
+    struct tas_format initial_fmt;
+    /* Alternating, per-instance workspaces allocated before streaming. */
+    uint8_t *scratch[2];
+    size_t capacity[2];
+    bool external_buffers;
+    bool prepared;
+    const uint8_t *result;
+    size_t result_bytes;
 
     /* Performance statistics */
     int perf_enabled;
@@ -99,8 +110,7 @@ struct tas_base_op {
     /* Operation state */
     void *state;
 
-    /* Ring buffer for inter-operation communication */
-    struct ring_buf ring;
+    bool in_place; /* may overwrite the previous stage's owned output */
 
     /* Function pointers */
     int (*process)(struct tas_base_op *op,

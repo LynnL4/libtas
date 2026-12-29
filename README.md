@@ -1,274 +1,129 @@
-# libtas - Tiny Audio Stream Library
+# libtas · Tiny Audio Stream
 
-> A lightweight, streaming audio processing library for Zephyr RTOS
->
-> **Core focus**: Stream processing + Minimal memory footprint
+[中文说明](README.zh-CN.md) · [Contributing](CONTRIBUTING.md) · [Changes](CHANGELOG.md)
 
-## Features
+libtas is a C11 library for frame-by-frame audio on microcontrollers and hosts.
+Choose operations in application code. Each node validates the incoming format,
+owns its state, and declares the output format for the next node.
 
-- **Audio Preprocessing**: Noise Suppression (NS), Dereverb, Automatic Gain Control (AGC)
-- **Audio Encoding**: Opus encode/decode
-- **Container Format**: Ogg encapsulation
-- **Pipeline Architecture**: Composable processing chain
-- **Zero-Copy**: Ring buffer data passing between operations
-- **Streaming API**: Frame-by-frame processing for real-time audio (microphone input)
-- **Platform File I/O**: Buffered file writes with configurable chunking
-- **Minimal Memory**: Optimized for RAM-constrained MCUs (128KB-512KB)
-- **Real-Time**: Fixed processing time, no blocking calls
+A recorder with two microphones might use this chain.
 
-## Implementation Status
-
-### Phase 1: Foundation ✅
-- [x] Core headers (types.h, ring.h, pipeline.h, operation.h, formats.h, config.h, port.h)
-- [x] Ring buffer implementation (inline in ring.h)
-- [x] Pipeline core (pipeline.c, formats.c)
-- [x] Platform abstraction (Zephyr)
-- [x] Build system (zephyr.cmake)
-- [x] Documentation (LICENSE, README, CLAUDE.md)
-
-### Phase 2: Core Operations ✅
-- [x] op_source.c - WAV file reading (~2 KB)
-- [x] op_sink.c - WAV file writing (~2 KB)
-- [x] op_ns.c - Noise suppression (~42 KB with SpeexDSP)
-- [x] op_opus_enc.c - Opus encoding (~42 KB)
-- [x] op_ogg_mux.c - Ogg muxing (~1 KB)
-
-### Phase 3: Zephyr Integration ✅
-- [x] Zephyr platform files (Kconfig, zephyr.cmake, module.yml)
-- [x] Zephyr demo application (libtas/examples/zephyr_demo/)
-
-### Phase 4: Streaming API ✅
-- [x] Streaming frame-by-frame processing (tas_pipeline_process_frame)
-- [x] Platform file I/O with configurable chunking
-
-### Phase 5: Advanced Features (TODO)
-- [ ] op_resample.c - Resampling (8k ↔ 16k)
-- [ ] op_volume.c - Volume control
-- [ ] op_vad.c - Voice Activity Detection
-- [ ] ARM Helium/MVE optimizations for Cortex-M33
-- [ ] Performance benchmarks
-
-## Memory Usage
-
-| Configuration | Total Memory | Savings |
-|---------------|--------------|---------|
-| 16kHz/Mono/20ms | ~85 KB | baseline |
-| 16kHz/Mono/10ms | ~43 KB | 51% |
-| 8kHz/Mono/20ms | ~63 KB | 27% |
-
-Breakdown (16kHz, mono, 20ms frame):
-- SpeexDSP NS: ~40 KB (includes dereverb, AGC, VAD)
-- Opus Encoder: ~40 KB
-- Ring Buffers: ~5 KB
-
-## Quick Start
-
-### Prerequisites
-
-```bash
-# Install Zephyr SDK and dependencies
-west init -m https://github.com/zephyrproject-rtos/zephyr
-cd zephyr
-west update
-west zephyr-export
-pip install -r scripts/requirements.txt
+```text
+stereo PCM16 → mic_merge → highpass → [ns] → agc → limiter → mono PCM16
+                                                          → [Opus → Ogg]
 ```
 
-### Adding libtas to Your Project
+A mono input can start directly at AGC. A build without a heap can call the same
+integer kernels from [tas/dsp.h](include/tas/dsp.h) with caller-owned state.
+The [Zephyr example](examples/zephyr/src/main.c) demonstrates this path.
 
-Add to your `west.yml` manifest:
+## Build and test
 
-```yaml
-manifest:
-  projects:
-    - name: libtas
-      path: modules/libtas
-      url: https://github.com/your-org/libtas
-      revision: main
-    - name: speexdsp
-      url-base: https://github.com/xiph/speexdsp
-      revision: speexdsp-1.2.1
-      path: modules/speexdsp
-    - name: opus
-      url-base: https://opus-codec.org/opus
-      revision: v1.6.1
-      path: modules/opus
+A C11 compiler and CMake 3.21 or newer suffice for the default library.
+Python 3 enables the CLI tests. The default build has no codec dependencies.
 
-  self:
-    west-commands: - zephyr/west-commands.yml
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/tas-record < stereo.pcm > mono.pcm
 ```
 
-### Building
+Both files contain raw native-endian signed PCM16 at 16 kHz, without a WAV header.
+Input samples alternate left and right. The recorder pads a final partial frame
+and trims its output to the original duration.
 
-```bash
-# Build for native_posix (PC testing)
-west build -b native_posix
-west build -b native_posix -t run
+For optional SpeexDSP and Opus support, install their development packages and
+pkg-config. On Debian or Ubuntu use the following commands. FFmpeg enables the
+decoded-duration tests for 1, 2 and 50 frames.
 
-# Build for hardware (e.g., nRF52840DK)
-west build -b nrf52840dk
-west flash
+```sh
+sudo apt-get install pkg-config libspeexdsp-dev libopus-dev ffmpeg
+cmake -S . -B build-all -DTAS_WITH_SPEEXDSP=ON -DTAS_WITH_OPUS=ON
+cmake --build build-all --parallel
+ctest --test-dir build-all --output-on-failure
+./build-all/tas-record --denoise < stereo.pcm > mono.pcm
+./build-all/tas-encode < stereo.pcm > recording.ogg
 ```
 
-## API Reference
+[tas-encode](examples/encode.c) accepts whole stereo frames (1280 bytes each).
+It adds noise suppression when built with SpeexDSP. Call `tas_ogg_finalize`
+after the final packet to flush Opus lookahead and write the end page.
 
-### Streaming API (Recommended for Real-Time Audio)
+## Compose a stream
 
-| Function | Description |
-|----------|-------------|
-| `tas_pipeline_process_frame()` | Process one frame through pipeline |
-| `tas_pipeline_process_stream()` | Process and get output pointer (zero-copy) |
-| `tas_add_stream_source()` | Add streaming audio source (callback-based) |
-| `tas_add_stream_sink()` | Add streaming audio sink with chunking |
-| `tas_port_file_open()` | Open file with configurable chunking |
-| `tas_port_file_write()` | Write data (with automatic chunking) |
-| `tas_port_file_close()` | Close and flush buffered data |
-
-### Streaming Example
+This function constructs a mono stream with just AGC. Initialize once, call
+`tas_pipeline_process_stream` once per frame, then call `tas_pipeline_free`.
 
 ```c
-#include <tas/types.h>
-#include <tas/operation.h>
 #include <tas/pipeline.h>
 
-void process_streaming_audio(void)
+int start(struct tas_pipeline *p)
 {
-    struct tas_pipeline pipeline;
-    struct tas_sink_config sink_config;
-    int16_t frame[640];  // 20ms @ 16kHz mono = 320 samples * 2 bytes
-    size_t output_size;
-
-    // Initialize pipeline (no source for streaming mode)
-    tas_pipeline_init(&pipeline, TAS_FMT_PCM16, 16000, 1, NULL, 0);
-
-    // Add streaming sink with 16KB write chunking
-    sink_config.sample_rate = 16000;
-    sink_config.channels = 1;
-    sink_config.frame_ms = 20;
-    sink_config.write_chunk_size = 16384;  // Write every 16KB
-    sink_config.user_data = NULL;
-    tas_add_stream_sink(&pipeline, &sink_config, "output.wav");
-
-    // Process frames (e.g., from microphone)
-    for (int i = 0; i < 100; i++) {
-        // Get audio frame from microphone...
-        // capture_mic_frame(frame, sizeof(frame));
-
-        // Process frame
-        output_size = sizeof(frame);
-        tas_pipeline_process_frame(&pipeline,
-                                   (const uint8_t *)frame,
-                                   sizeof(frame),
-                                   (uint8_t *)frame,
-                                   &output_size);
-    }
-
-    tas_pipeline_free(&pipeline);
+    int rc = tas_pipeline_init(p, TAS_FMT_PCM16, 16000, 1, NULL, 0);
+    if (rc) return rc;
+    rc = tas_add_agc(p, 6000, 200, 4096);
+    if (!rc) rc = tas_pipeline_alloc(p);
+    if (rc) tas_pipeline_free(p);
+    return rc;
 }
 ```
 
-### Audio Operations
+See [record.c](examples/record.c) for the complete loop with multiple operations
+and caller-provided storage. Pipeline sizes are in **bytes**. Input PCM must be
+aligned for int16_t. Borrowed output is valid until the next process,
+reconfiguration, finalize, reset or free. Use `tas_pipeline_process_frame` for
+a copy into your own output buffer. Serialize access to each stream.
 
-| Function | Memory | Description |
-|----------|--------|-------------|
-| `tas_add_stream_source()` | ~1 KB | Streaming audio source (microphone) |
-| `tas_add_stream_sink()` | ~2 KB | Streaming audio sink with chunking |
-| `tas_add_source()` | ~2 KB | Audio source (WAV file) |
-| `tas_add_sink()` | ~2 KB | Audio sink (WAV file) |
-| `tas_add_ns()` | ~42 KB | Noise suppression |
-| `tas_add_opus_enc()` | ~42 KB | Opus encoder |
-| `tas_add_ogg_mux()` | ~1 KB | Ogg muxer |
+| Operation | Input → output | Behavior |
+| --- | --- | --- |
+| mic_merge | Stereo → mono | Optional correlation over 5 ms estimates −1, 0, or +1 sample of delay. For closely spaced microphones. |
+| highpass | Mono → mono | First-order DC blocker near 100 Hz. |
+| ns | PCM16 → PCM16 | Optional SpeexDSP. Legacy stereo mode duplicates a processed mono mix. |
+| agc | Mono → mono | Peak envelope, noise gate for gain increases, gain ramp and frame peak guard. Target and gate use PCM units. Q8 gain 256 means 1×. |
+| limiter | Mono → mono | Stateless soft knee starting at 26000. |
+| resample | PCM16 → PCM16 | Linear interpolation with one sample of history. Filter before downsampling when alias rejection matters. |
+| opus_enc / ogg_mux | PCM16 → Opus → Ogg | Optional libopus encoder and built-in Ogg writer. |
 
-## Configuration
+The four integer DSP operations use **16 kHz, 20 ms PCM16**. Each mono frame
+has 320 samples. The portable implementation uses scalar C. Device cycle counts,
+Helium acceleration and listening quality have not been benchmarked.
 
-### Kconfig Options (prj.conf)
+## Memory and Zephyr
 
-```ini
-# Enable libtas
-CONFIG_LIBTAS=y
+The pipeline allocates nodes at setup. `tas_pipeline_alloc` reserves up to two
+alternating frame buffers before processing. In-place nodes reuse the current
+buffer. [record.c](examples/record.c) supplies one 640-byte mono workspace
+in addition to its stereo input. Count node storage, stack, codec and backend
+memory separately. The default pipeline needs a heap even with external buffers.
 
-# Audio configuration
-CONFIG_LIBTAS_SAMPLE_RATE=16000
-CONFIG_LIBTAS_FRAME_MS=20
-CONFIG_LIBTAS_RING_SIZE=4096
+Use a configured Zephyr workspace with the toolchain installed. The sample and
+tests register this repository through ZEPHYR_EXTRA_MODULES.
 
-# Optional features
-CONFIG_LIBTAS_NS=y
-CONFIG_LIBTAS_OPUS=y
-CONFIG_LIBTAS_OGG=y
-
-# Logging
-CONFIG_TAS_LOG_LEVEL=2
-
-# Dependencies (auto-selected)
-CONFIG_SPEEXDSP=y
-CONFIG_OPUS=y
-CONFIG_HEAP_MEM_POOL=y
+```sh
+west build -p always -b nrf5340dk/nrf5340/cpuapp -d build-arm examples/zephyr
+ZEPHYR_TOOLCHAIN_VARIANT=host cmake -G Ninja -S tests -B build-sim -DBOARD=native_sim/native/64
+cmake --build build-sim --parallel
+./build-sim/zephyr/zephyr.exe
 ```
 
-## Supported Platforms
+Enable CONFIG_LIBTAS. Set CONFIG_LIBTAS_PIPELINE=n for direct DSP only.
+MIC_MERGE, HIGHPASS, AGC and LIMITER have individual CONFIG_LIBTAS_ switches.
+Set CONFIG_LIBTAS_NS or CONFIG_LIBTAS_OPUS only when your application supplies
+the respective headers and libraries. For a Zephyr byte ring use an aligned
+whole-frame capacity and one consumer. Incomplete frames remain queued
+(-EAGAIN). A frame split at the wrap point returns -ENOTSUP.
 
-| Platform | RAM | Notes |
-|----------|-----|-------|
-| nRF52840 | 256 KB | Primary target (Cortex-M4) |
-| nRF5340 | 512 KB | High-end (Cortex-M33, Helium) |
-| ESP32 | 520 KB | Popular option |
-| STM32F4 | 128-192 KB | RAM constrained (use 10ms frames) |
-| STM32H7 | 512+ KB | High-end (Cortex-M7, NEON) |
+## Install
 
-## Directory Structure
-
-```
-/home/lht/libtas/
-├── include/tas/              # Header files
-│   ├── port.h
-│   ├── config.h
-│   ├── types.h
-│   ├── pipeline.h
-│   ├── operation.h
-│   ├── formats.h
-│   ├── ring.h
-│   └── log.h
-├── src/
-│   ├── formats.c
-│   ├── pipeline.c
-│   ├── ops/
-│   │   ├── op_source.c
-│   │   ├── op_sink.c
-│   │   ├── op_ns.c
-│   │   ├── op_opus_enc.c
-│   │   └── op_ogg_mux.c
-│   └── port/
-│       └── zephyr.c          # Zephyr platform implementation
-├── examples/
-│   ├── zephyr_demo/          # Zephyr example application
-│   ├── full_demo/
-│   ├── stereo_test/
-│   └── wav_test/
-├── module.yml                # Zephyr module config
-├── Kconfig                   # Configuration options
-├── zephyr.cmake              # Build configuration
-└── README.md
+```sh
+cmake --install build --prefix "$HOME/.local"
 ```
 
-## Third-Party Libraries
-
-| Library | Purpose | License |
-|---------|---------|--------|
-| SpeexDSP | NS, AGC, Dereverb, VAD | BSD-3-Clause |
-| libopus | Opus encode/decode | BSD-3-Clause |
+Use `find_package(tas CONFIG REQUIRED)` and link to `tas::tas`, or use
+`add_subdirectory(libtas)`. Default builds use the sources under src.
+Historical third_party content is excluded from source distributions.
 
 ## License
 
-Apache-2.0
-
-## Contributing
-
-Contributions are welcome! Please see [CLAUDE.md](CLAUDE.md) for development guidelines.
-
-## References
-
-- [Opus Codec API](https://opus-codec.org/docs/)
-- [Ogg Encapsulation Specification](https://xiph.org/ogg/doc/)
-- [Zephyr Audio Subsystem](https://docs.zephyrproject.org/latest/hardware/peripherals/audio/)
-- [SpeexDSP Documentation](https://www.speex.org/docs/)
+[Apache-2.0](LICENSE). Optional dependencies retain their own licenses.

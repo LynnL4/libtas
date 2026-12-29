@@ -1,247 +1,126 @@
-/**
- * @file op_ns.c
- * @brief Noise suppression operation (SpeexDSP)
- *
- * Memory (16kHz, mono, 20ms): ~42 KB
- * Memory (16kHz, stereo -> mono downmix, 20ms): ~42 KB
- *
- * Stereo Mode:
- *   When input is stereo, NS automatically downmixes to mono for processing,
- *   then duplicates the output to both channels. This saves ~40KB memory.
- */
-
-#include <tas/operation.h>
+// SPDX-License-Identifier: Apache-2.0
+/* One SpeexDSP state per operation, even for stereo input. */
 #include <tas/pipeline.h>
-#include <tas/config.h>
-#include <tas/log.h>
+#include <tas/formats.h>
+#include "../port.h"
+#include <errno.h>
+#include <speex/speex_preprocess.h>
 #include <string.h>
 
-/* SpeexDSP includes */
-#if TAS_CONFIG_ENABLE_NS
-#include <speex/speex_preprocess.h>
-#endif
-
-/* NS operation state */
 struct ns_state {
-#if TAS_CONFIG_ENABLE_NS
-    SpeexPreprocessState *st_left;
-    SpeexPreprocessState *st_right;
-#endif
-    int quality;
-    int max_noise;
-    int frame_size;
-    int sample_rate;
-    int channels;
+    SpeexPreprocessState *ns;
+    int voice;
 };
 
-/* Process function for NS operation */
-static int ns_process(struct tas_base_op *op,
-                      const uint8_t *input, size_t input_size,
-                      uint8_t *output, size_t *output_size)
+static int process(struct tas_base_op *op, const uint8_t *input, size_t n,
+                   uint8_t *output, size_t *size)
 {
-    struct ns_state *state = (struct ns_state *)op->state;
-    int ret;
-
-    if (!state) {
-        return -1;
+    if (n != op->data_size || *size < n) return -EINVAL;
+    struct ns_state *s = op->state;
+    int16_t *mono = (int16_t *)output;
+    if (input != output) memcpy(output, input, n);
+    if (op->fmt.channels == 2) {
+        for (size_t i = 0; i < op->frame_size; ++i)
+            mono[i] = ((int32_t)mono[2*i] + mono[2*i+1]) / 2;
     }
-
-#if TAS_CONFIG_ENABLE_NS
-    /* Copy input to output (NS processes in-place) */
-    memcpy(output, input, input_size);
-    *output_size = input_size;
-
-    if (state->channels == 1) {
-        /* Mono: process single channel */
-        if (state->st_left) {
-            ret = speex_preprocess_run(state->st_left, (int16_t *)output);
-            (void)ret;
-        }
-    } else {
-        /* Stereo: downmix to mono, process, then duplicate to both channels */
-        /* This saves ~40KB by using only one NS state */
-        int16_t *pcm = (int16_t *)output;
-        int samples = input_size / 4;  /* 2 channels * 2 bytes */
-        int i;
-        int16_t mono[320];
-        int16_t processed_sample;
-
-        /* Limit samples per frame */
-        if (samples > 320) samples = 320;
-
-        /* Downmix: (L + R) / 2 */
-        for (i = 0; i < samples; i++) {
-            mono[i] = (pcm[i * 2] + pcm[i * 2 + 1]) / 2;
-        }
-
-        /* Process mono */
-        if (state->st_left) {
-            ret = speex_preprocess_run(state->st_left, mono);
-            (void)ret;
-        }
-
-        /* Duplicate processed mono to both channels (stereo output) */
-        for (i = 0; i < samples; i++) {
-            processed_sample = mono[i];
-            pcm[i * 2] = processed_sample;
-            pcm[i * 2 + 1] = processed_sample;
+    s->voice = speex_preprocess_run(s->ns, mono);
+    /* Preserve the legacy stereo contract without a fixed-size stack copy. */
+    if (op->fmt.channels == 2) {
+        for (size_t i = op->frame_size; i-- > 0;) {
+            int16_t x = mono[i];
+            mono[2*i] = mono[2*i+1] = x;
         }
     }
-
-#else
-    /* Passthrough if NS disabled */
-    memcpy(output, input, input_size);
-    *output_size = input_size;
-#endif
-
+    *size = n;
     return 0;
 }
 
-/* Cleanup function */
-static void ns_cleanup(struct tas_base_op *op)
+static void cleanup(struct tas_base_op *op)
 {
-    struct ns_state *state;
-
-    if (!op || !op->state) {
-        return;
-    }
-
-    state = (struct ns_state *)op->state;
-
-#if TAS_CONFIG_ENABLE_NS
-    if (state->st_left) {
-        speex_preprocess_state_destroy(state->st_left);
-    }
-    if (state->st_right) {
-        speex_preprocess_state_destroy(state->st_right);
-    }
-#endif
-
-    TAS_LOG_MEM("NS: freed state (%zu bytes)\n", sizeof(*state));
-    k_free(op->state);
-    op->state = NULL;
+    struct ns_state *s = op->state;
+    speex_preprocess_state_destroy(s->ns);
 }
 
-int tas_add_ns(struct tas_pipeline *pipeline, int quality, int max_noise)
+int tas_add_ns(struct tas_pipeline *p, int quality, int attenuation)
 {
-    struct tas_base_op *op;
-    struct ns_state *state;
-    int frame_size;
-
-#if TAS_CONFIG_ENABLE_NS
-    int i;
-#endif
-
-    TAS_LOG_INFO("Adding NS operation: quality=%d, max_noise=%d dB\n", quality, max_noise);
-
-    if (!pipeline) {
-        return -1;
+    if (!p || p->fmt.fourcc != TAS_FMT_PCM16 || !tas_format_validate(&p->fmt) ||
+        quality < 0 || quality > 15 || attenuation < -100 || attenuation > 100)
+        return -EINVAL;
+    struct tas_base_op *op = tas_calloc(1, sizeof(*op));
+    if (!op) return -ENOMEM;
+    struct ns_state *s = tas_calloc(1, sizeof(*s));
+    if (!s) {
+        tas_free(op);
+        return -ENOMEM;
     }
-
-    /* Calculate frame size (per channel) */
-    frame_size = (pipeline->fmt.sample_rate * pipeline->fmt.frame_ms / 1000);
-
-    /* Create operation */
-    op = (struct tas_base_op *)k_calloc(1, sizeof(struct tas_base_op));
-    if (!op) {
-        return -1;
+    op->frame_size = p->fmt.sample_rate * p->fmt.frame_ms / 1000;
+    s->ns = speex_preprocess_state_init(op->frame_size, p->fmt.sample_rate);
+    if (!s->ns) {
+        tas_free(s);
+        tas_free(op);
+        return -ENOMEM;
     }
-
-    /* Create state */
-    state = (struct ns_state *)k_calloc(1, sizeof(struct ns_state));
-    if (!state) {
-        k_free(op);
-        return -1;
-    }
-
-    state->quality = quality;
-    state->max_noise = max_noise;
-    state->frame_size = frame_size;
-    state->sample_rate = pipeline->fmt.sample_rate;
-    state->channels = pipeline->fmt.channels;
-
-#if TAS_CONFIG_ENABLE_NS
-    /* Create single SpeexDSP state */
-    /* For stereo, we downmix to mono for NS processing, then duplicate to output */
-    state->st_left = speex_preprocess_state_init(frame_size, state->sample_rate);
-    if (!state->st_left) {
-        TAS_LOG_ERROR("Failed to initialize SpeexDSP NS\n");
-        k_free(state);
-        k_free(op);
-        return -1;
-    }
-    state->st_right = NULL;  /* Not needed - downmix stereo to mono */
-
-    if (state->channels == 2) {
-        TAS_LOG_INFO("NS: Stereo input -> downmix to mono for NS processing\n");
-        TAS_LOG_MEM("NS: SpeexDSP state ~40 KB (mono processing)\n");
-    } else {
-        TAS_LOG_MEM("NS: SpeexDSP state ~40 KB (%d kHz, mono, %dms)\n",
-                    state->sample_rate / 1000, pipeline->fmt.frame_ms);
-    }
-
-    /* Set NS parameters */
-    speex_preprocess_ctl(state->st_left, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS,
-                         &max_noise);
-    speex_preprocess_ctl(state->st_left, SPEEX_PREPROCESS_SET_DENOISE,
-                         &quality);
-
-    /* Default: disable AGC, VAD, dereverb (they can be enabled separately) */
-    i = 0;
-    speex_preprocess_ctl(state->st_left, SPEEX_PREPROCESS_SET_AGC, &i);
-    speex_preprocess_ctl(state->st_left, SPEEX_PREPROCESS_SET_VAD, &i);
-    speex_preprocess_ctl(state->st_left, SPEEX_PREPROCESS_SET_DEREVERB, &i);
-
-    TAS_LOG_MEM("NS: working buffer = %d bytes (mono downmix buffer)\n", frame_size * 2);
-    TAS_LOG_MEM("NS: state struct = %zu bytes\n", sizeof(*state));
-#endif
-
-    /* Setup operation */
+    int enabled = quality > 0;
+    if (attenuation > 0) attenuation = -attenuation;
+    speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &attenuation);
+    speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_DENOISE, &enabled);
+    op->data_size = tas_format_frame_size(&p->fmt);
+    op->fmt = p->fmt;
     op->type = TAS_OP_NS;
-    op->fmt = pipeline->fmt;
-    op->state = state;
-    op->process = ns_process;
-    op->cleanup = ns_cleanup;
-    op->frame_size = frame_size;
-    op->data_size = frame_size * state->channels * 2;
+    op->state = s;
+    op->process = process;
+    op->cleanup = cleanup;
+    op->in_place = true;
+    tas_append(p, op);
+    return 0;
+}
 
-    /* Add to pipeline */
-    if (pipeline->last_op) {
-        pipeline->last_op->next = op;
-    } else {
-        pipeline->first_op = op;
+static struct tas_base_op *find_ns(struct tas_pipeline *p)
+{
+    for (struct tas_base_op *op = p ? p->first_op : NULL; op; op = op->next)
+        if (op->type == TAS_OP_NS) return op;
+    return NULL;
+}
+
+/* 10^(-1/20) rounded to Q15. Only used at setup, not in the audio loop. */
+static int attenuate(int value, int db)
+{
+    while (db-- > 0) value = (value * 29205 + 16384) / 32768;
+    return value;
+}
+
+int tas_ns_set_agc(struct tas_pipeline *p, int enable, int target_db, int max_db)
+{
+    struct tas_base_op *op = find_ns(p);
+    if (!op) return -EINVAL;
+    struct ns_state *s = op->state;
+    /* Legacy API controls only the optional backend's own AGC. */
+    if (enable) {
+        if (target_db < 1 || target_db > 60 || max_db < 0 || max_db > 24)
+            return -EINVAL;
+        int target = attenuate(INT16_MAX, target_db);
+        if (speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_AGC_TARGET, &target) ||
+            speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_AGC_MAX_GAIN, &max_db))
+            return -ENOTSUP;
     }
-    pipeline->last_op = op;
-
-    return 0;
+    return speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_AGC, &enable) ? -ENOTSUP : 0;
 }
 
-/* Helper functions to control NS features */
-int tas_ns_set_agc(struct tas_pipeline *pipeline, int enable, int target_level, int max_gain)
+int tas_ns_set_vad(struct tas_pipeline *p, int enable, int probability)
 {
-    (void)pipeline;
-    (void)enable;
-    (void)target_level;
-    (void)max_gain;
-    /* TODO: Implement AGC control */
-    return 0;
+    struct tas_base_op *op = find_ns(p);
+    if (!op || probability < 0 || probability > 100) return -EINVAL;
+    struct ns_state *s = op->state;
+    if (speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_PROB_START, &probability))
+        return -ENOTSUP;
+    return speex_preprocess_ctl(s->ns, SPEEX_PREPROCESS_SET_VAD, &enable);
 }
 
-int tas_ns_set_vad(struct tas_pipeline *pipeline, int enable, int probability)
+int tas_ns_set_dereverb(struct tas_pipeline *p, int enable, int level, int decay)
 {
-    (void)pipeline;
-    (void)enable;
-    (void)probability;
-    /* TODO: Implement VAD control */
-    return 0;
-}
-
-int tas_ns_set_dereverb(struct tas_pipeline *pipeline, int enable, int level, int decay)
-{
-    (void)pipeline;
-    (void)enable;
     (void)level;
     (void)decay;
-    /* TODO: Implement dereverb control */
-    return 0;
+    if (!find_ns(p)) return -EINVAL;
+    /* SpeexDSP 1.2.1 ignores level and decay. Do not report a false success. */
+    return enable ? -ENOTSUP : 0;
 }

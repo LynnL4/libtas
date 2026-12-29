@@ -53,11 +53,17 @@ int tas_pipeline_add(struct tas_pipeline *pipeline, enum tas_op_type type,
                      const int32_t *params, size_t params_nb);
 
 /**
- * @brief Allocate ring buffers for all operations
+ * @brief Reserve up to two reusable work buffers. Call after building the chain
  * @param pipeline Pipeline structure
  * @return 0 on success, negative on error
  */
 int tas_pipeline_alloc(struct tas_pipeline *pipeline);
+
+/* Optional aligned caller-owned frame buffers. Set before alloc/processing.
+ * Do not overlap buffers or process inputs. Use NULL,0 for an unused second
+ * slot. Operations can still allocate state at chain construction time. */
+int tas_pipeline_set_buffers(struct tas_pipeline *pipeline, void *first, size_t first_size,
+                             void *second, size_t second_size);
 
 /**
  * @brief Free pipeline resources
@@ -84,7 +90,7 @@ int tas_pipeline_process(struct tas_pipeline *pipeline);
  * @param input Input buffer
  * @param input_size Input size
  * @param output Output buffer
- * @param output_size Input/output size
+ * @param output_size Capacity on entry, bytes written on success
  * @return 0 on success, negative on error
  *
  * This is the recommended API for real-time audio processing.
@@ -102,7 +108,7 @@ int tas_pipeline_process_frame(struct tas_pipeline *pipeline,
  * @return Pointer to output data (valid until next call)
  *
  * Returns a pointer to an internal buffer. The buffer is valid
- * until the next call to this function.
+ * until the next processing, configuration, reset or free on this pipeline.
  */
 const uint8_t *tas_pipeline_process_stream(struct tas_pipeline *pipeline,
                                            const uint8_t *input, size_t input_size,
@@ -136,5 +142,13 @@ int tas_pipeline_get_stats(struct tas_pipeline *pipeline, tas_perf_stats_t *stat
  * @return 0 on success, negative on error
  */
 int tas_pipeline_reset_stats(struct tas_pipeline *pipeline);
+
+#ifdef __ZEPHYR__
+/* Single-consumer frame claim. Size an aligned byte ring in whole frames.
+ * -EAGAIN leaves incomplete input queued. A split frame returns -ENOTSUP.
+ * Borrowed output has the same lifetime as tas_pipeline_process_stream. */
+int tas_pipeline_process_ring(struct tas_pipeline *pipeline, struct ring_buf *input,
+                              const uint8_t **output, size_t *size);
+#endif
 
 #endif /* TAS_PIPELINE_H */

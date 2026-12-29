@@ -84,7 +84,8 @@ int tas_format_validate(const struct tas_format *fmt)
     }
 
     /* Validate frame_ms */
-    if (fmt->frame_ms < 10 || fmt->frame_ms > 60) {
+    if (fmt->frame_ms < 10 || fmt->frame_ms > 60 ||
+        (fmt->sample_rate * fmt->frame_ms) % 1000) {
         TAS_LOG_ERROR("Invalid frame size: %u ms\n", fmt->frame_ms);
         return 0;
     }

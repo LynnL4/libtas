@@ -1,0 +1,4 @@
+# Source distributions use system codecs and contain no local build tree.
+third_party export-ignore
+tests/build_test export-ignore
+.gitmodules export-ignore
